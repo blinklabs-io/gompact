@@ -11,6 +11,13 @@ import (
 
 const fieldByteLimit = 64
 
+var blsScalarModulusLE = [...]byte{
+	0x01, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff,
+	0xfe, 0x5b, 0xfe, 0xff, 0x02, 0xa4, 0xbd, 0x53,
+	0x05, 0xd8, 0xa1, 0x09, 0x08, 0xd8, 0x39, 0x33,
+	0x48, 0x7d, 0x9d, 0x29, 0x53, 0xa7, 0xed, 0x73,
+}
+
 // Atom is one canonical little-endian component of a field-aligned value.
 // Trailing zero bytes are omitted.
 type Atom struct {
@@ -291,6 +298,13 @@ func (v AlignedValue) Equal(other AlignedValue) bool {
 	return v.value.Equal(other.value) && v.alignment.equal(other.alignment)
 }
 
+// IsFieldCanonical reports whether every field-aligned atom is strictly below
+// Midnight's BLS scalar-field modulus.
+func (v AlignedValue) IsFieldCanonical() bool {
+	consumed, ok := v.alignment.consumeFieldCanonical(v.value.atoms, 0, 0)
+	return ok && consumed == len(v.value.atoms)
+}
+
 // Uint64 decodes a one-atom aligned value as an unsigned little-endian
 // integer. The alignment does not change the integer representation.
 func (v AlignedValue) Uint64() (uint64, bool) {
@@ -366,6 +380,61 @@ func Concat(values ...AlignedValue) AlignedValue {
 		panic("concatenated FAB values must remain aligned")
 	}
 	return result
+}
+
+func (a Alignment) consumeFieldCanonical(
+	atoms []Atom,
+	start int,
+	depth uint32,
+) (int, bool) {
+	if depth >= recursionLimit {
+		return start, false
+	}
+	index := start
+	for _, segment := range a.segments {
+		if segment.atom != nil {
+			if index >= len(atoms) || !segment.atom.fits(atoms[index]) {
+				return start, false
+			}
+			if segment.atom.kind == AlignmentField &&
+				!atomBelowBLSScalarModulus(atoms[index]) {
+				return start, false
+			}
+			index++
+			continue
+		}
+		if index >= len(atoms) || !BytesAlignment(2).fits(atoms[index]) {
+			return start, false
+		}
+		choice, ok := atoms[index].Uint64()
+		if !ok || choice > math.MaxUint16 || int(choice) >= len(segment.options) {
+			return start, false
+		}
+		index++
+		var consumed int
+		consumed, ok = segment.options[choice].consumeFieldCanonical(
+			atoms,
+			index,
+			depth+1,
+		)
+		if !ok {
+			return start, false
+		}
+		index = consumed
+	}
+	return index, true
+}
+
+func atomBelowBLSScalarModulus(atom Atom) bool {
+	if len(atom.data) != len(blsScalarModulusLE) {
+		return len(atom.data) < len(blsScalarModulusLE)
+	}
+	for i := len(atom.data) - 1; i >= 0; i-- {
+		if atom.data[i] != blsScalarModulusLE[i] {
+			return atom.data[i] < blsScalarModulusLE[i]
+		}
+	}
+	return false
 }
 
 func (a Alignment) equal(other Alignment) bool {

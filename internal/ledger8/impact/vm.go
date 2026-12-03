@@ -92,7 +92,48 @@ type Op struct {
 	N         uint32
 	Immediate uint32
 	Storage   bool
+	Cached    bool
+	PushPath  bool
 	Value     StateValue
+	Result    fab.AlignedValue
+	Path      []Key
+}
+
+// KeyKind identifies one Impact container path component.
+type KeyKind uint8
+
+const (
+	KeyValue KeyKind = iota
+	KeyStack
+)
+
+// Key is either a literal aligned value or a value read from the VM stack.
+type Key struct {
+	kind  KeyKind
+	value fab.AlignedValue
+}
+
+// ValueKey returns a literal path key.
+func ValueKey(value fab.AlignedValue) Key {
+	return Key{kind: KeyValue, value: cloneAligned(value)}
+}
+
+// StackKey returns a path key supplied by the VM stack.
+func StackKey() Key {
+	return Key{kind: KeyStack}
+}
+
+// Kind returns the path key variant.
+func (k Key) Kind() KeyKind {
+	return k.kind
+}
+
+// Value returns a snapshot of a literal path key.
+func (k Key) Value() (fab.AlignedValue, bool) {
+	if k.kind != KeyValue {
+		return fab.AlignedValue{}, false
+	}
+	return cloneAligned(k.value), true
 }
 
 // Result is the final stack after execution.

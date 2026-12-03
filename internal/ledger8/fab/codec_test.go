@@ -166,6 +166,48 @@ func TestAlignedValueTaggedCodec(t *testing.T) {
 	}
 }
 
+func TestDecodeAlignedValuePrefix(t *testing.T) {
+	value := Uint64Value(42)
+	encoded, err := EncodeAlignedValue(value)
+	if err != nil {
+		t.Fatalf("EncodeAlignedValue: %v", err)
+	}
+	input := append(append([]byte(nil), encoded...), 0xaa, 0xbb)
+	decoded, consumed, err := DecodeAlignedValuePrefix(input)
+	if err != nil {
+		t.Fatalf("DecodeAlignedValuePrefix: %v", err)
+	}
+	if consumed != len(encoded) || !decoded.Equal(value) {
+		t.Fatalf("decoded = %+v, consumed = %d; want value, %d", decoded, consumed, len(encoded))
+	}
+}
+
+func TestAlignedValueFieldCanonicality(t *testing.T) {
+	modulus := []byte{
+		0x01, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff,
+		0xfe, 0x5b, 0xfe, 0xff, 0x02, 0xa4, 0xbd, 0x53,
+		0x05, 0xd8, 0xa1, 0x09, 0x08, 0xd8, 0x39, 0x33,
+		0x48, 0x7d, 0x9d, 0x29, 0x53, 0xa7, 0xed, 0x73,
+	}
+	field := NewAlignment(AtomSegment(FieldAlignment()))
+	canonicalBytes := append([]byte(nil), modulus...)
+	canonicalBytes[0]--
+	canonical, ok := NewAlignedValue(
+		NewValue(NewAtom(canonicalBytes)),
+		field,
+	)
+	if !ok || !canonical.IsFieldCanonical() {
+		t.Fatal("field modulus minus one should be canonical")
+	}
+	alias, ok := NewAlignedValue(NewValue(NewAtom(modulus)), field)
+	if !ok {
+		t.Fatal("unchecked field value should fit the FAB alignment")
+	}
+	if alias.IsFieldCanonical() {
+		t.Fatal("field modulus should not be canonical")
+	}
+}
+
 func TestDecodeRejectsNonCanonicalEncodings(t *testing.T) {
 	invalidValues := [][]byte{
 		{0x00},             // zero must use the length form

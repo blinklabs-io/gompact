@@ -481,28 +481,44 @@ func EncodeAlignedValue(value AlignedValue) ([]byte, error) {
 
 // DecodeAlignedValue decodes one canonical untagged aligned value.
 func DecodeAlignedValue(data []byte) (AlignedValue, error) {
-	return decodeExact(data, func(d *decoder) (AlignedValue, error) {
-		if err := d.enter(); err != nil {
-			return AlignedValue{}, err
-		}
-		defer d.leave()
-		value, err := d.decodeValue()
-		if err != nil {
-			return AlignedValue{}, err
-		}
-		alignment, err := d.decodeAlignment()
-		if err != nil {
-			return AlignedValue{}, err
-		}
-		result, ok := NewAlignedValue(value, alignment)
-		if !ok {
-			return AlignedValue{}, fmt.Errorf(
-				"%w: value does not fit alignment",
-				errInvalidEncoding,
-			)
-		}
-		return result, nil
-	})
+	value, consumed, err := DecodeAlignedValuePrefix(data)
+	if err != nil {
+		return AlignedValue{}, err
+	}
+	if consumed != len(data) {
+		return AlignedValue{}, fmt.Errorf(
+			"%w: %d trailing bytes",
+			errInvalidEncoding,
+			len(data)-consumed,
+		)
+	}
+	return value, nil
+}
+
+// DecodeAlignedValuePrefix decodes one aligned value and returns the number of
+// bytes consumed, leaving any following enclosing-format bytes untouched.
+func DecodeAlignedValuePrefix(data []byte) (AlignedValue, int, error) {
+	d := decoder{data: data}
+	if err := d.enter(); err != nil {
+		return AlignedValue{}, 0, err
+	}
+	defer d.leave()
+	value, err := d.decodeValue()
+	if err != nil {
+		return AlignedValue{}, 0, err
+	}
+	alignment, err := d.decodeAlignment()
+	if err != nil {
+		return AlignedValue{}, 0, err
+	}
+	result, ok := NewAlignedValue(value, alignment)
+	if !ok {
+		return AlignedValue{}, 0, fmt.Errorf(
+			"%w: value does not fit alignment",
+			errInvalidEncoding,
+		)
+	}
+	return result, d.off, nil
 }
 
 func encodeTagged(tag string, payload []byte) []byte {
