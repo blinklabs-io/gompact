@@ -5,6 +5,7 @@ package impact
 
 import (
 	"fmt"
+	"math/bits"
 
 	ledgercrypto "github.com/blinklabs-io/gompact/internal/ledger8/crypto"
 	"github.com/blinklabs-io/gompact/internal/ledger8/fab"
@@ -62,7 +63,11 @@ func EmptyMap() StateValue {
 // Array returns a fixed-size Impact array initialized with null values.
 func Array(length uint8) (StateValue, error) {
 	if length > maxArrayLength {
-		return StateValue{}, fmt.Errorf("array length %d exceeds %d", length, maxArrayLength)
+		return StateValue{}, fmt.Errorf(
+			"array length %d exceeds %d",
+			length,
+			maxArrayLength,
+		)
 	}
 	return StateValue{
 		kind:  StateArray,
@@ -73,7 +78,11 @@ func Array(length uint8) (StateValue, error) {
 // BoundedMerkleTree returns a blank bounded Merkle tree descriptor.
 func BoundedMerkleTree(height uint8) (StateValue, error) {
 	if height == 0 || height > maxTreeHeight {
-		return StateValue{}, fmt.Errorf("tree height %d is outside 1..%d", height, maxTreeHeight)
+		return StateValue{}, fmt.Errorf(
+			"tree height %d is outside 1..%d",
+			height,
+			maxTreeHeight,
+		)
 	}
 	return StateValue{kind: StateBoundedMerkleTree, treeHeight: height}, nil
 }
@@ -105,6 +114,36 @@ func (v StateValue) Size() (uint64, bool) {
 	}
 }
 
+func (v StateValue) logSize() uint64 {
+	switch v.kind {
+	case StateNull:
+		return 0
+	case StateCell:
+		size, err := alignedValueSize(v.cell)
+		if err != nil {
+			return 0
+		}
+		return ceilLog2(size)
+	case StateMap:
+		return ceilLog2(uint64(len(v.mapEntries)))
+	case StateArray:
+		return ceilLog2(uint64(len(v.array)))
+	case StateBoundedMerkleTree:
+		return uint64(v.treeHeight)
+	default:
+		return 0
+	}
+}
+
+func ceilLog2(value uint64) uint64 {
+	if value <= 1 {
+		return 0
+	}
+	return uint64(
+		bits.Len64(value - 1),
+	) // #nosec G115 -- bits.Len64 returns 0..64
+}
+
 // TypeTag returns the Impact type operation's compact tag.
 func (v StateValue) TypeTag() (uint8, error) {
 	switch v.kind {
@@ -116,7 +155,11 @@ func (v StateValue) TypeTag() (uint8, error) {
 		return 2, nil
 	case StateArray:
 		if len(v.array) > maxArrayLength {
-			return 0, fmt.Errorf("array length %d exceeds %d", len(v.array), maxArrayLength)
+			return 0, fmt.Errorf(
+				"array length %d exceeds %d",
+				len(v.array),
+				maxArrayLength,
+			)
 		}
 		// The length check above proves that the narrowing is exact.
 		return 3 + uint8(len(v.array))*8, nil // #nosec G115
@@ -141,9 +184,15 @@ func (v StateValue) MapContains(key fab.AlignedValue) (bool, error) {
 }
 
 // MapInsert returns a map with key set to value.
-func (v StateValue) MapInsert(key fab.AlignedValue, value StateValue) (StateValue, error) {
+func (v StateValue) MapInsert(
+	key fab.AlignedValue,
+	value StateValue,
+) (StateValue, error) {
 	if v.kind != StateMap {
-		return StateValue{}, fmt.Errorf("expected map, got state kind %d", v.kind)
+		return StateValue{}, fmt.Errorf(
+			"expected map, got state kind %d",
+			v.kind,
+		)
 	}
 	result := v.Clone()
 	for i := range result.mapEntries {
@@ -161,7 +210,10 @@ func (v StateValue) MapInsert(key fab.AlignedValue, value StateValue) (StateValu
 
 func (v StateValue) mapLookup(key fab.AlignedValue) (StateValue, error) {
 	if v.kind != StateMap {
-		return StateValue{}, fmt.Errorf("expected map, got state kind %d", v.kind)
+		return StateValue{}, fmt.Errorf(
+			"expected map, got state kind %d",
+			v.kind,
+		)
 	}
 	for _, entry := range v.mapEntries {
 		if entry.Key.Equal(key) {
@@ -173,12 +225,17 @@ func (v StateValue) mapLookup(key fab.AlignedValue) (StateValue, error) {
 
 func (v StateValue) mapRemove(key fab.AlignedValue) (StateValue, error) {
 	if v.kind != StateMap {
-		return StateValue{}, fmt.Errorf("expected map, got state kind %d", v.kind)
+		return StateValue{}, fmt.Errorf(
+			"expected map, got state kind %d",
+			v.kind,
+		)
 	}
 	result := v.Clone()
 	for i, entry := range result.mapEntries {
 		if entry.Key.Equal(key) {
-			result.mapEntries = append(result.mapEntries[:i], result.mapEntries[i+1:]...)
+			result.mapEntries = append(
+				result.mapEntries[:i],
+				result.mapEntries[i+1:]...)
 			break
 		}
 	}
@@ -187,20 +244,37 @@ func (v StateValue) mapRemove(key fab.AlignedValue) (StateValue, error) {
 
 func (v StateValue) arrayLookup(index uint8) (StateValue, error) {
 	if v.kind != StateArray {
-		return StateValue{}, fmt.Errorf("expected array, got state kind %d", v.kind)
+		return StateValue{}, fmt.Errorf(
+			"expected array, got state kind %d",
+			v.kind,
+		)
 	}
 	if int(index) >= len(v.array) {
-		return StateValue{}, fmt.Errorf("array index %d exceeds length %d", index, len(v.array))
+		return StateValue{}, fmt.Errorf(
+			"array index %d exceeds length %d",
+			index,
+			len(v.array),
+		)
 	}
 	return v.array[index].Clone(), nil
 }
 
-func (v StateValue) arrayInsert(index uint8, value StateValue) (StateValue, error) {
+func (v StateValue) arrayInsert(
+	index uint8,
+	value StateValue,
+) (StateValue, error) {
 	if v.kind != StateArray {
-		return StateValue{}, fmt.Errorf("expected array, got state kind %d", v.kind)
+		return StateValue{}, fmt.Errorf(
+			"expected array, got state kind %d",
+			v.kind,
+		)
 	}
 	if int(index) >= len(v.array) {
-		return StateValue{}, fmt.Errorf("array index %d exceeds length %d", index, len(v.array))
+		return StateValue{}, fmt.Errorf(
+			"array index %d exceeds length %d",
+			index,
+			len(v.array),
+		)
 	}
 	result := v.Clone()
 	result.array[index] = value.Clone()
@@ -215,13 +289,19 @@ func (v StateValue) treeLookup(index uint64) ([32]byte, bool, error) {
 		)
 	}
 	if index >= uint64(1)<<v.treeHeight {
-		return [32]byte{}, false, fmt.Errorf("merkle tree index %d is out of bounds", index)
+		return [32]byte{}, false, fmt.Errorf(
+			"merkle tree index %d is out of bounds",
+			index,
+		)
 	}
 	hash, ok := v.treeLeaves[index]
 	return hash, ok, nil
 }
 
-func (v StateValue) treeUpdate(index uint64, hash [32]byte) (StateValue, error) {
+func (v StateValue) treeUpdate(
+	index uint64,
+	hash [32]byte,
+) (StateValue, error) {
 	if _, _, err := v.treeLookup(index); err != nil {
 		return StateValue{}, err
 	}

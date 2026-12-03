@@ -37,14 +37,20 @@ var (
 	ErrCacheMiss = errors.New("impact cache miss")
 	// ErrLogBoundExceeded reports a log value above the protocol size bound.
 	ErrLogBoundExceeded = errors.New("impact log bound exceeded")
+	// ErrOutOfGas reports compute or read time above the supplied gas limit.
+	ErrOutOfGas = errors.New("impact program ran out of gas")
 	// ErrReadMismatch reports a popeq result different from the transcript.
 	ErrReadMismatch        = errors.New("impact read result mismatch")
 	errCellBoundExceeded   = errors.New("impact cell bound exceeded")
 	errConcatBoundExceeded = errors.New("impact concat bound exceeded")
-	errExpectedBool        = errors.New("impact operation expected a boolean cell")
-	errExpectedCell        = errors.New("impact operation expected a cell")
-	errExpectedContainer   = errors.New("impact size expects a container")
-	errExpectedUint64      = errors.New("impact operation expected a uint64 cell")
+	errExpectedBool        = errors.New(
+		"impact operation expected a boolean cell",
+	)
+	errExpectedCell      = errors.New("impact operation expected a cell")
+	errExpectedContainer = errors.New("impact size expects a container")
+	errExpectedUint64    = errors.New(
+		"impact operation expected a uint64 cell",
+	)
 )
 
 // Strength tracks whether a VM value is storage-backed.
@@ -147,8 +153,9 @@ func (k Key) Value() (fab.AlignedValue, bool) {
 
 // Result is the final stack after execution.
 type Result struct {
-	Stack  []VMValue
-	Events []StateValue
+	Stack   []VMValue
+	Events  []StateValue
+	GasCost RunningCost
 }
 
 type cacheKey struct {
@@ -169,6 +176,18 @@ type cacheNode struct {
 
 // Run verifies and executes a ledger-8 Impact program.
 func Run(initial []VMValue, program []Op) (Result, error) {
+	return RunWithCost(initial, program, nil, InitialCostModel())
+}
+
+// RunWithCost verifies and executes a ledger-8 Impact program using costModel.
+// A nil gasLimit disables compute- and read-time limits while still reporting
+// the complete cost.
+func RunWithCost(
+	initial []VMValue,
+	program []Op,
+	gasLimit *RunningCost,
+	costModel CostModel,
+) (Result, error) {
 	stack := make([]cachedValue, len(initial))
 	cache := make([]*cacheNode, len(initial))
 	for i, value := range initial {
@@ -182,6 +201,7 @@ func Run(initial []VMValue, program []Op) (Result, error) {
 		}
 	}
 	events := make([]StateValue, 0)
+	meter := gasMeter{limit: gasLimit, model: costModel}
 	for pc := 0; pc < len(program); {
 		op := program[pc]
 		if len(stack) < stackRequirement(op) {
@@ -190,34 +210,85 @@ func Run(initial []VMValue, program []Op) (Result, error) {
 		next := pc + 1
 		var err error
 		switch op.Code {
-		case OpNoop, OpCkpt:
+		case OpNoop:
+			err = meter.chargeCompute(
+				costModel.NoopConstant.add(
+					costModel.NoopCoeffArg.mul(uint64(op.N)),
+				),
+			)
+		case OpCkpt:
+			err = meter.chargeCompute(costModel.Ckpt)
 		case OpPush:
-			strength := Weak
-			if op.Storage {
-				strength = Strong
+			err = meter.chargeCompute(
+				pushCost(costModel, op.Storage, op.Value.kind),
+			)
+			if err == nil {
+				strength := Weak
+				if op.Storage {
+					strength = Strong
+				}
+				stack = append(
+					stack,
+					cachedValue{value: VMValue{strength, op.Value.Clone()}},
+				)
 			}
-			stack = append(stack, cachedValue{value: VMValue{strength, op.Value.Clone()}})
 		case OpPop:
-			stack = stack[:len(stack)-1]
+			err = meter.chargeCompute(costModel.Pop)
+			if err == nil {
+				stack = stack[:len(stack)-1]
+			}
 		case OpDup:
-			index := len(stack) - int(op.N) - 1
-			stack = append(stack, cloneCachedValue(stack[index]))
+			err = meter.chargeCompute(
+				costModel.DupConstant.add(
+					costModel.DupCoeffArg.mul(uint64(op.N)),
+				),
+			)
+			if err == nil {
+				index := len(stack) - int(op.N) - 1
+				stack = append(stack, cloneCachedValue(stack[index]))
+			}
 		case OpSwap:
-			index := len(stack) - int(op.N) - 2
-			stack[index], stack[len(stack)-1] = stack[len(stack)-1], stack[index]
+			err = meter.chargeCompute(
+				costModel.SwapConstant.add(
+					costModel.SwapCoeffArg.mul(uint64(op.N)),
+				),
+			)
+			if err == nil {
+				index := len(stack) - int(op.N) - 2
+				stack[index], stack[len(stack)-1] = stack[len(stack)-1], stack[index]
+			}
 		case OpBranch:
+			err = meter.chargeCompute(
+				costModel.BranchConstant.add(
+					costModel.BranchCoeffArg.mul(uint64(op.N)),
+				),
+			)
 			var condition bool
-			condition, stack, err = popCachedBranchCondition(stack)
+			if err == nil {
+				condition, stack, err = popCachedBranchCondition(stack)
+			}
 			if err == nil && condition {
 				next += int(op.N)
 			}
 		case OpJmp:
-			next += int(op.N)
+			err = meter.chargeCompute(
+				costModel.JmpConstant.add(
+					costModel.JmpCoeffArg.mul(uint64(op.N)),
+				),
+			)
+			if err == nil {
+				next += int(op.N)
+			}
 		case OpType:
 			var value cachedValue
 			value, stack = popCached(stack)
 			var tag uint8
-			tag, err = value.value.Value.TypeTag()
+			err = meter.chargeCompute(
+				typeCost(costModel, value.value.Value.kind),
+			)
+			if err == nil {
+				tag, err = value.value.Value.TypeTag()
+			}
 			if err == nil {
 				stack = append(stack, newCachedStrongCell(fab.Uint8Value(tag)))
 			}
@@ -230,21 +301,50 @@ func Run(initial []VMValue, program []Op) (Result, error) {
 			if !ok {
 				err = errExpectedContainer
 			} else {
-				stack = append(stack, newCachedStrongCell(fab.Uint64Value(size)))
+				err = meter.chargeCompute(sizeCost(costModel, value.value.Value.kind))
+				if err == nil {
+					stack = append(stack, newCachedStrongCell(fab.Uint64Value(size)))
+				}
 			}
 		case OpNew:
 			var descriptor uint64
 			descriptor, stack, err = popCachedUint64(stack)
 			if err == nil {
+				if descriptor > math.MaxUint8 {
+					err = fmt.Errorf(
+						"impact type descriptor %d exceeds uint8",
+						descriptor,
+					)
+				}
+			}
+			if err == nil {
+				err = meter.chargeCompute(
+					newCost(
+						costModel,
+						uint8(descriptor),
+					), // #nosec G115 -- bounded above
+				)
+			}
+			if err == nil {
 				var created StateValue
 				created, err = newState(descriptor)
 				if err == nil {
-					stack = append(stack, cachedValue{value: VMValue{Strong, created}})
+					stack = append(
+						stack,
+						cachedValue{value: VMValue{Strong, created}},
+					)
 				}
 			}
 		case OpAnd, OpOr:
+			if op.Code == OpAnd {
+				err = meter.chargeCompute(costModel.And)
+			} else {
+				err = meter.chargeCompute(costModel.Or)
+			}
 			var a, b bool
-			a, stack, err = popCachedBool(stack)
+			if err == nil {
+				a, stack, err = popCachedBool(stack)
+			}
 			if err == nil {
 				b, stack, err = popCachedBool(stack)
 			}
@@ -257,14 +357,27 @@ func Run(initial []VMValue, program []Op) (Result, error) {
 				stack = append(stack, newCachedStrongCell(fab.BoolValue(a)))
 			}
 		case OpNeg:
+			err = meter.chargeCompute(costModel.Neg)
 			var value bool
-			value, stack, err = popCachedBool(stack)
 			if err == nil {
-				stack = append(stack, newCachedStrongCell(fab.BoolValue(!value)))
+				value, stack, err = popCachedBool(stack)
+			}
+			if err == nil {
+				stack = append(
+					stack,
+					newCachedStrongCell(fab.BoolValue(!value)),
+				)
 			}
 		case OpAddi, OpSubi:
+			if op.Code == OpAddi {
+				err = meter.chargeCompute(costModel.Addi)
+			} else {
+				err = meter.chargeCompute(costModel.Subi)
+			}
 			var value uint64
-			value, stack, err = popCachedUint64(stack)
+			if err == nil {
+				value, stack, err = popCachedUint64(stack)
+			}
 			if err == nil {
 				if op.Code == OpAddi {
 					value, err = add(value, uint64(op.Immediate))
@@ -273,11 +386,24 @@ func Run(initial []VMValue, program []Op) (Result, error) {
 				}
 			}
 			if err == nil {
-				stack = append(stack, newCachedStrongCell(fab.Uint64Value(value)))
+				stack = append(
+					stack,
+					newCachedStrongCell(fab.Uint64Value(value)),
+				)
 			}
 		case OpAdd, OpSub, OpLt:
+			switch op.Code {
+			case OpAdd:
+				err = meter.chargeCompute(costModel.Add)
+			case OpSub:
+				err = meter.chargeCompute(costModel.Sub)
+			case OpLt:
+				err = meter.chargeCompute(costModel.Lt)
+			}
 			var a, b uint64
-			a, stack, err = popCachedUint64(stack)
+			if err == nil {
+				a, stack, err = popCachedUint64(stack)
+			}
 			if err == nil {
 				b, stack, err = popCachedUint64(stack)
 			}
@@ -286,20 +412,32 @@ func Run(initial []VMValue, program []Op) (Result, error) {
 				case OpAdd:
 					a, err = add(a, b)
 					if err == nil {
-						stack = append(stack, newCachedStrongCell(fab.Uint64Value(a)))
+						stack = append(
+							stack,
+							newCachedStrongCell(fab.Uint64Value(a)),
+						)
 					}
 				case OpSub:
 					b, err = sub(b, a)
 					if err == nil {
-						stack = append(stack, newCachedStrongCell(fab.Uint64Value(b)))
+						stack = append(
+							stack,
+							newCachedStrongCell(fab.Uint64Value(b)),
+						)
 					}
 				case OpLt:
-					stack = append(stack, newCachedStrongCell(fab.BoolValue(b < a)))
+					stack = append(
+						stack,
+						newCachedStrongCell(fab.BoolValue(b < a)),
+					)
 				}
 			}
 		case OpEq:
+			err = meter.chargeCompute(costModel.Eq)
 			var a, b fab.AlignedValue
-			a, stack, err = popCachedCell(stack)
+			if err == nil {
+				a, stack, err = popCachedCell(stack)
+			}
 			if err == nil {
 				b, stack, err = popCachedCell(stack)
 			}
@@ -307,14 +445,37 @@ func Run(initial []VMValue, program []Op) (Result, error) {
 				var equal bool
 				equal, err = equalCells(a, b)
 				if err == nil {
-					stack = append(stack, newCachedStrongCell(fab.BoolValue(equal)))
+					stack = append(
+						stack,
+						newCachedStrongCell(fab.BoolValue(equal)),
+					)
 				}
 			}
 		case OpConcat:
+			if op.N > cellBound {
+				err = errCellBoundExceeded
+				break
+			}
 			var a, b fab.AlignedValue
 			a, stack, err = popCachedCell(stack)
 			if err == nil {
 				b, stack, err = popCachedCell(stack)
+			}
+			if err == nil {
+				var aSize, bSize uint64
+				aSize, err = alignedValueSize(a)
+				if err == nil {
+					bSize, err = alignedValueSize(b)
+				}
+				if err == nil {
+					err = meter.chargeCompute(
+						costModel.ConcatConstant.add(
+							costModel.ConcatCoeffTotalSize.mul(
+								saturatingAdd(aSize, bSize),
+							),
+						),
+					)
+				}
 			}
 			if err == nil {
 				err = checkConcatBound(b, a, op.N)
@@ -328,40 +489,91 @@ func Run(initial []VMValue, program []Op) (Result, error) {
 			if err == nil {
 				var container cachedValue
 				container, stack = popCached(stack)
-				var found bool
-				found, err = container.value.Value.MapContains(key)
+				var keySize uint64
+				keySize, err = alignedValueSize(key)
 				if err == nil {
-					stack = append(stack, newCachedStrongCell(fab.BoolValue(found)))
+					logSize := container.value.Value.logSize()
+					err = meter.chargeCompute(
+						costModel.MemberConstant.
+							add(costModel.MemberCoeffKeySize.mul(keySize)).
+							add(costModel.MemberCoeffContainerLogSize.mul(logSize)),
+					)
+				}
+				if err == nil {
+					err = meter.charge(
+						costModel.readMap(
+							container.value.Value.logSize(),
+							true,
+						),
+					)
+				}
+				var found bool
+				if err == nil {
+					found, err = container.value.Value.MapContains(key)
+				}
+				if err == nil {
+					stack = append(
+						stack,
+						newCachedStrongCell(fab.BoolValue(found)),
+					)
 				}
 			}
 		case OpLog:
 			var value cachedValue
 			value, stack = popCached(stack)
-			if impactLogSize(value.value.Value) > maxLogSize {
+			logSize := impactLogSize(value.value.Value)
+			if logSize > maxLogSize {
 				err = ErrLogBoundExceeded
 			} else {
-				events = append(events, value.value.Value.Clone())
+				size := uint64(logSize) // #nosec G115 -- impactLogSize is non-negative
+				err = meter.chargeCompute(logCost(costModel, value.value.Value.kind, size))
+				if err == nil {
+					err = meter.charge(RunningCost{
+						BytesWritten: size,
+						BytesDeleted: size,
+					})
+				}
+				if err == nil {
+					events = append(events, value.value.Value.Clone())
+				}
 			}
 		case OpRoot:
+			err = meter.chargeCompute(costModel.Root)
 			var value cachedValue
-			value, stack = popCached(stack)
+			if err == nil {
+				value, stack = popCached(stack)
+			}
 			var rootValue fab.AlignedValue
-			rootValue, err = treeRootValue(value.value.Value)
+			if err == nil {
+				rootValue, err = treeRootValue(value.value.Value)
+			}
 			if err == nil {
 				stack = append(stack, newCachedStrongCell(rootValue))
 			}
 		case OpPopeq:
 			var actual fab.AlignedValue
-			actual, stack, err = popCachedCell(stack)
+			err = meter.chargeCompute(costModel.PopeqConstant)
+			if err == nil {
+				actual, stack, err = popCachedCell(stack)
+			}
+			if err == nil {
+				var size uint64
+				size, err = alignedValueSize(actual)
+				if err == nil {
+					err = meter.chargeCompute(
+						costModel.PopeqCoeffValueSize.mul(size),
+					)
+				}
+			}
 			if err == nil && !actual.Equal(op.Result) {
 				err = ErrReadMismatch
 			}
 		case OpRem:
-			stack, err = executeRem(stack, cache, op.Cached)
+			stack, err = executeRem(stack, cache, op.Cached, &meter)
 		case OpIdx:
-			stack, err = executeIdx(stack, cache, op)
+			stack, err = executeIdx(stack, cache, op, &meter)
 		case OpIns:
-			stack, err = executeIns(stack, cache, op)
+			stack, err = executeIns(stack, cache, op, &meter)
 		default:
 			err = fmt.Errorf("unknown impact opcode %d", op.Code)
 		}
@@ -380,7 +592,11 @@ func Run(initial []VMValue, program []Op) (Result, error) {
 	for i, value := range stack {
 		resultStack[i] = cloneVMValue(value.value)
 	}
-	return Result{Stack: resultStack, Events: cloneStateValues(events)}, nil
+	return Result{
+		Stack:   resultStack,
+		Events:  cloneStateValues(events),
+		GasCost: meter.cost,
+	}, nil
 }
 
 func stackRequirement(op Op) int {
@@ -423,6 +639,9 @@ func popCached(stack []cachedValue) (cachedValue, []cachedValue) {
 func popCachedCell(
 	stack []cachedValue,
 ) (fab.AlignedValue, []cachedValue, error) {
+	if len(stack) == 0 {
+		return fab.AlignedValue{}, stack, ErrRanOffStack
+	}
 	value, stack := popCached(stack)
 	cell, ok := value.value.Value.CellValue()
 	if !ok {
@@ -470,6 +689,7 @@ func executeIdx(
 	stack []cachedValue,
 	cache []*cacheNode,
 	op Op,
+	meter *gasMeter,
 ) ([]cachedValue, error) {
 	stackKeys := make([]cachedValue, 0)
 	for _, key := range op.Path {
@@ -492,12 +712,34 @@ func executeIdx(
 				Value:    Cell(pathKey.value),
 			}}
 		}
-		keyCell, ok := key.value.Value.CellValue()
-		if !ok {
-			return nil, errExpectedCell
+		keySize, sizeErr := stateSerializedSize(key.value.Value)
+		if sizeErr != nil {
+			return nil, sizeErr
+		}
+		constant, keyCoeff, logCoeff := idxCost(
+			meter.model,
+			curr.value.Value.kind,
+			op.Cached,
+			op.PushPath,
+		)
+		if err := meter.chargeCompute(
+			constant.
+				add(keyCoeff.mul(keySize)).
+				add(logCoeff.mul(curr.value.Value.logSize())),
+		); err != nil {
+			return nil, err
+		}
+		if !op.Cached {
+			if err := meter.charge(containerReadCost(meter.model, curr.value.Value)); err != nil {
+				return nil, err
+			}
 		}
 		if op.PushPath {
 			stack = append(stack, cloneCachedValue(curr), cloneCachedValue(key))
+		}
+		keyCell, ok := key.value.Value.CellValue()
+		if !ok {
+			return nil, errExpectedCell
 		}
 		nextKey := curr.key.withKey(keyCell)
 		cacheHit := visitCache(cache, nextKey)
@@ -542,6 +784,18 @@ func executeIdx(
 			value: VMValue{Strength: curr.value.Strength, Value: next},
 			key:   nextKey,
 		}
+		if !op.Cached {
+			readSize := uint64(1024)
+			if curr.value.Value.kind == StateCell {
+				readSize, err = storedAlignedValueSize(curr.value.Value.cell)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if err := meter.charge(meter.model.readCell(readSize, true)); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return append(stack, curr), nil
 }
@@ -550,12 +804,34 @@ func executeIns(
 	stack []cachedValue,
 	cache []*cacheNode,
 	op Op,
+	meter *gasMeter,
 ) ([]cachedValue, error) {
 	curr, stack := popCached(stack)
 	for range op.N {
 		key, remaining := popCached(stack)
 		container, remaining := popCached(remaining)
 		stack = remaining
+		keySize, sizeErr := stateSerializedSize(key.value.Value)
+		if sizeErr != nil {
+			return nil, sizeErr
+		}
+		constant, keyCoeff, logCoeff := insCost(
+			meter.model,
+			container.value.Value.kind,
+			op.Cached,
+		)
+		if err := meter.chargeCompute(
+			constant.
+				add(keyCoeff.mul(keySize)).
+				add(logCoeff.mul(container.value.Value.logSize())),
+		); err != nil {
+			return nil, err
+		}
+		if !op.Cached {
+			if err := meter.charge(containerReadCost(meter.model, container.value.Value)); err != nil {
+				return nil, err
+			}
+		}
 		keyCell, ok := key.value.Value.CellValue()
 		if !ok {
 			return nil, errExpectedCell
@@ -572,9 +848,15 @@ func executeIns(
 			if indexErr != nil {
 				return nil, indexErr
 			}
-			next, err = container.value.Value.arrayInsert(index, curr.value.Value)
+			next, err = container.value.Value.arrayInsert(
+				index,
+				curr.value.Value,
+			)
 		case StateMap:
-			next, err = container.value.Value.MapInsert(keyCell, curr.value.Value)
+			next, err = container.value.Value.MapInsert(
+				keyCell,
+				curr.value.Value,
+			)
 		case StateBoundedMerkleTree:
 			index, indexErr := alignedUint64(keyCell)
 			if indexErr != nil {
@@ -607,12 +889,43 @@ func executeRem(
 	stack []cachedValue,
 	cache []*cacheNode,
 	cached bool,
+	meter *gasMeter,
 ) ([]cachedValue, error) {
 	key, stack := popCached(stack)
 	container, stack := popCached(stack)
 	keyCell, ok := key.value.Value.CellValue()
 	if !ok {
 		return nil, errExpectedCell
+	}
+	keySize, sizeErr := alignedValueSize(keyCell)
+	if sizeErr != nil {
+		return nil, sizeErr
+	}
+	logSize := container.value.Value.logSize()
+	var compute CostDuration
+	switch container.value.Value.kind {
+	case StateMap:
+		compute = meter.model.RemMapConstant.
+			add(meter.model.RemMapCoeffKeySize.mul(keySize)).
+			add(meter.model.RemMapCoeffContainerLogSize.mul(logSize))
+	case StateBoundedMerkleTree:
+		compute = meter.model.RemBMTConstant.
+			add(meter.model.RemBMTCoeffContainerLogSize.mul(logSize))
+	}
+	if err := meter.chargeCompute(compute); err != nil {
+		return nil, err
+	}
+	if !cached {
+		var readCost RunningCost
+		switch container.value.Value.kind {
+		case StateMap:
+			readCost = meter.model.readMap(logSize, true)
+		case StateBoundedMerkleTree:
+			readCost = meter.model.readBMT(logSize, true)
+		}
+		if err := meter.charge(readCost); err != nil {
+			return nil, err
+		}
 	}
 	cacheHit := visitCache(cache, container.key.withKey(keyCell))
 	if cached && !cacheHit {
@@ -727,15 +1040,26 @@ func (k cacheKey) withKey(value fab.AlignedValue) cacheKey {
 	if !k.set {
 		return cacheKey{}
 	}
-	result := cacheKey{root: k.root, set: true, path: make([]fab.AlignedValue, len(k.path), len(k.path)+1)}
+	result := cacheKey{
+		root: k.root,
+		set:  true,
+		path: make([]fab.AlignedValue, len(k.path), len(k.path)+1),
+	}
 	for i, component := range k.path {
 		result.path[i] = cloneAligned(component)
 	}
-	return cacheKey{root: result.root, set: true, path: append(result.path, cloneAligned(value))}
+	return cacheKey{
+		root: result.root,
+		set:  true,
+		path: append(result.path, cloneAligned(value)),
+	}
 }
 
 func cloneCachedValue(value cachedValue) cachedValue {
-	result := cachedValue{value: cloneVMValue(value.value), key: cacheKey{root: value.key.root, set: value.key.set}}
+	result := cachedValue{
+		value: cloneVMValue(value.value),
+		key:   cacheKey{root: value.key.root, set: value.key.set},
+	}
 	result.key.path = make([]fab.AlignedValue, len(value.key.path))
 	for i, component := range value.key.path {
 		result.key.path[i] = cloneAligned(component)
@@ -762,7 +1086,9 @@ func impactLogSize(value StateValue) int {
 	}
 	result := 0
 	for index := 0; index < graph.Len(); index++ {
-		node, _ := graph.Node(uint64(index)) // #nosec G115 -- index is non-negative
+		node, _ := graph.Node(
+			uint64(index),
+		) // #nosec G115 -- index is non-negative
 		result += 32 + len(node.Data)
 	}
 	return result
@@ -770,7 +1096,10 @@ func impactLogSize(value StateValue) int {
 
 func newState(descriptor uint64) (StateValue, error) {
 	if descriptor > math.MaxUint8 {
-		return StateValue{}, fmt.Errorf("impact type descriptor %d exceeds uint8", descriptor)
+		return StateValue{}, fmt.Errorf(
+			"impact type descriptor %d exceeds uint8",
+			descriptor,
+		)
 	}
 	value := uint8(descriptor) // #nosec G115 -- checked against MaxUint8 above
 	switch value & 0b111 {
@@ -785,7 +1114,10 @@ func newState(descriptor uint64) (StateValue, error) {
 	case 4:
 		return BoundedMerkleTree((value >> 3) + 1)
 	default:
-		return StateValue{}, fmt.Errorf("invalid impact type tag %d", value&0b111)
+		return StateValue{}, fmt.Errorf(
+			"invalid impact type tag %d",
+			value&0b111,
+		)
 	}
 }
 
