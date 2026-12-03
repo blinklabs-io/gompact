@@ -80,6 +80,9 @@ func encodeOpGraph(op Op) (storage.Graph, error) {
 		writer.Uint32(op.Immediate)
 	case OpPush:
 		writer.Bool(op.Storage)
+		if err := validatePushState(op.Value); err != nil {
+			return storage.Graph{}, err
+		}
 		stateData, stateChildren, err := encodeState(op.Value)
 		if err != nil {
 			return storage.Graph{}, err
@@ -357,10 +360,12 @@ func encodeState(value StateValue) ([]byte, []*storage.Object, error) {
 		}
 		return writer.BytesValue(), []*storage.Object{trie}, nil
 	case StateBoundedMerkleTree:
-		// MerkleTree is inlined into StateValue. Variant 2 is a blank Stub.
-		writer.Uint8(2)
-		writer.Uint8(value.treeHeight)
-		return writer.BytesValue(), nil, nil
+		node, err := encodeBMT(value)
+		if err != nil {
+			return nil, nil, err
+		}
+		writer.Fixed(node.data)
+		return writer.BytesValue(), node.children, nil
 	default:
 		return nil, nil, fmt.Errorf(
 			"%w: state kind %d",

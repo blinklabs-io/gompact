@@ -4,6 +4,7 @@
 package impact
 
 import (
+	"bytes"
 	"errors"
 	"math"
 	"testing"
@@ -111,17 +112,182 @@ func TestRunRejectsOverflowAndUnderflow(t *testing.T) {
 	}
 }
 
-func TestRunRejectsUnsupportedOperation(t *testing.T) {
+func TestRunLog(t *testing.T) {
 	_, err := Run(nil, []Op{{Code: OpLog, Value: Null()}})
 	if !errors.Is(err, ErrRanOffStack) {
 		t.Fatalf("empty-stack log error = %v", err)
 	}
-	_, err = Run(
+	result, err := Run(
 		[]VMValue{{Strength: Strong, Value: Null()}},
 		[]Op{{Code: OpLog}},
 	)
-	if !errors.Is(err, ErrUnsupportedOperation) {
-		t.Fatalf("log error = %v", err)
+	if err != nil {
+		t.Fatalf("Run log: %v", err)
+	}
+	if len(result.Stack) != 0 || len(result.Events) != 1 || result.Events[0].Kind() != StateNull {
+		t.Fatalf("log result = %+v", result)
+	}
+}
+
+func TestRunLogBound(t *testing.T) {
+	makeCell := func(size int) StateValue {
+		data := bytes.Repeat([]byte{1}, size)
+		value, ok := fab.NewAlignedValue(
+			fab.NewValue(fab.NewAtom(data)),
+			fab.NewAlignment(fab.AtomSegment(fab.CompressAlignment())),
+		)
+		if !ok {
+			t.Fatalf("construct %d-byte cell", size)
+		}
+		return Cell(value)
+	}
+	if _, err := Run(
+		[]VMValue{{Strength: Strong, Value: makeCell(maxLogSize - 256)}},
+		[]Op{{Code: OpLog}},
+	); err != nil {
+		t.Fatalf("Run below log bound: %v", err)
+	}
+	_, err := Run(
+		[]VMValue{{Strength: Strong, Value: makeCell(maxLogSize)}},
+		[]Op{{Code: OpLog}},
+	)
+	if !errors.Is(err, ErrLogBoundExceeded) {
+		t.Fatalf("log bound error = %v", err)
+	}
+}
+
+func TestRunPopeq(t *testing.T) {
+	value := fab.Uint64Value(42)
+	result, err := Run(nil, []Op{
+		{Code: OpPush, Value: Cell(value)},
+		{Code: OpPopeq, Result: value},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(result.Stack) != 0 {
+		t.Fatalf("stack length = %d, want 0", len(result.Stack))
+	}
+	_, err = Run(nil, []Op{
+		{Code: OpPush, Value: Cell(value)},
+		{Code: OpPopeq, Result: fab.Uint64Value(41)},
+	})
+	if !errors.Is(err, ErrReadMismatch) {
+		t.Fatalf("mismatch error = %v", err)
+	}
+}
+
+func TestRunIdxAndCache(t *testing.T) {
+	key := fab.Uint8Value(7)
+	value := Cell(fab.Uint64Value(11))
+	container, err := EmptyMap().MapInsert(key, value)
+	if err != nil {
+		t.Fatalf("MapInsert: %v", err)
+	}
+	initial := []VMValue{{Strength: Strong, Value: container}}
+	_, err = Run(initial, []Op{{Code: OpIdx, Cached: true, Path: []Key{ValueKey(key)}}})
+	if !errors.Is(err, ErrCacheMiss) {
+		t.Fatalf("initial cached idx error = %v", err)
+	}
+	result, err := Run(initial, []Op{
+		{Code: OpDup},
+		{Code: OpIdx, Path: []Key{ValueKey(key)}},
+		{Code: OpSwap, N: 0},
+		{Code: OpIdx, Cached: true, Path: []Key{ValueKey(key)}},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(result.Stack) != 2 {
+		t.Fatalf("stack length = %d, want 2", len(result.Stack))
+	}
+	assertCellUint64(t, result.Stack[0], 11)
+	assertCellUint64(t, result.Stack[1], 11)
+}
+
+func TestRunIdxStackKeyAndPushPath(t *testing.T) {
+	array, err := Array(2)
+	if err != nil {
+		t.Fatalf("Array: %v", err)
+	}
+	array, err = array.arrayInsert(1, Cell(fab.Uint64Value(9)))
+	if err != nil {
+		t.Fatalf("arrayInsert: %v", err)
+	}
+	result, err := Run(nil, []Op{
+		{Code: OpPush, Value: array},
+		{Code: OpPush, Value: Cell(fab.Uint8Value(1))},
+		{Code: OpIdx, PushPath: true, Path: []Key{StackKey()}},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(result.Stack) != 3 || result.Stack[0].Value.Kind() != StateArray {
+		t.Fatalf("idxp stack = %+v", result.Stack)
+	}
+	assertCellUint64(t, result.Stack[1], 1)
+	assertCellUint64(t, result.Stack[2], 9)
+}
+
+func TestRunInsAndRemMap(t *testing.T) {
+	key := fab.Uint8Value(3)
+	result, err := Run(nil, []Op{
+		{Code: OpPush, Value: EmptyMap()},
+		{Code: OpPush, Value: Cell(key)},
+		{Code: OpPush, Value: Cell(fab.Uint64Value(12))},
+		{Code: OpIns, N: 1},
+		{Code: OpDup},
+		{Code: OpIdx, Path: []Key{ValueKey(key)}},
+	})
+	if err != nil {
+		t.Fatalf("Run ins: %v", err)
+	}
+	assertCellUint64(t, result.Stack[1], 12)
+	result, err = Run(result.Stack[:1], []Op{
+		{Code: OpPush, Value: Cell(key)},
+		{Code: OpRem},
+		{Code: OpIdx, Path: []Key{ValueKey(key)}},
+	})
+	if err != nil {
+		t.Fatalf("Run rem: %v", err)
+	}
+	if result.Stack[0].Value.Kind() != StateNull {
+		t.Fatalf("removed lookup kind = %d, want null", result.Stack[0].Value.Kind())
+	}
+}
+
+func TestRunBoundedMerkleTree(t *testing.T) {
+	tree, err := BoundedMerkleTree(2)
+	if err != nil {
+		t.Fatalf("BoundedMerkleTree: %v", err)
+	}
+	var hash [32]byte
+	hash[0] = 5
+	result, err := Run(nil, []Op{
+		{Code: OpPush, Value: tree},
+		{Code: OpPush, Value: Cell(fab.Uint64Value(1))},
+		{Code: OpPush, Value: Cell(hashValue(hash))},
+		{Code: OpIns, N: 1},
+		{Code: OpDup},
+		{Code: OpLog},
+		{Code: OpDup},
+		{Code: OpRoot},
+		{Code: OpSwap, N: 0},
+		{Code: OpIdx, Path: []Key{ValueKey(fab.Uint64Value(1))}},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(result.Events) != 1 || result.Events[0].Kind() != StateBoundedMerkleTree {
+		t.Fatalf("events = %+v", result.Events)
+	}
+	root, ok := result.Stack[0].Value.CellValue()
+	if !ok || !root.IsFieldCanonical() {
+		t.Fatalf("root = %v, %v", root, ok)
+	}
+	gotHash, err := valueHash(result.Stack[1].Value)
+	if err != nil || gotHash != hash {
+		t.Fatalf("indexed hash = %x, %v", gotHash, err)
 	}
 }
 

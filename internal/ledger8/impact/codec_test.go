@@ -130,6 +130,21 @@ func TestOpCodecPushBlankBoundedMerkleTree(t *testing.T) {
 	}
 }
 
+func TestOpCodecRejectsPopulatedBoundedMerkleTree(t *testing.T) {
+	tree, err := BoundedMerkleTree(2)
+	if err != nil {
+		t.Fatalf("BoundedMerkleTree: %v", err)
+	}
+	tree, err = tree.treeUpdate(0, [32]byte{1})
+	if err != nil {
+		t.Fatalf("treeUpdate: %v", err)
+	}
+	_, err = EncodeTaggedOp(Op{Code: OpPush, Value: tree})
+	if !errors.Is(err, ErrInvalidOperationEncoding) {
+		t.Fatalf("EncodeTaggedOp error = %v", err)
+	}
+}
+
 func TestOpCodecPushPopulatedMap(t *testing.T) {
 	inner := EmptyMap()
 	var err error

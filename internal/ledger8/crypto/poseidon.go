@@ -1,0 +1,113 @@
+// Copyright 2026 Blink Labs Software
+// SPDX-License-Identifier: Apache-2.0
+
+// Package crypto implements ledger-8 cryptographic primitives.
+package crypto
+
+import (
+	"encoding/binary"
+	"errors"
+
+	blsfr "github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
+)
+
+const (
+	poseidonWidth         = 3
+	poseidonFullRounds    = 8
+	poseidonPartialRounds = 60
+)
+
+func fieldElement(limb0, limb1, limb2, limb3 uint64) blsfr.Element {
+	var encoded [blsfr.Bytes]byte
+	binary.BigEndian.PutUint64(encoded[24:32], limb0)
+	binary.BigEndian.PutUint64(encoded[16:24], limb1)
+	binary.BigEndian.PutUint64(encoded[8:16], limb2)
+	binary.BigEndian.PutUint64(encoded[0:8], limb3)
+	var result blsfr.Element
+	if err := result.SetBytesCanonical(encoded[:]); err != nil {
+		panic("invalid generated Poseidon field constant")
+	}
+	return result
+}
+
+// PoseidonHash2 applies Midnight's fixed-length Poseidon hash to two BLS
+// scalar-field elements.
+func PoseidonHash2(left, right blsfr.Element) blsfr.Element {
+	state := [poseidonWidth]blsfr.Element{left, right, blsfr.NewElement(2)}
+	poseidonPermutation(&state)
+	return state[0]
+}
+
+func poseidonPermutation(state *[poseidonWidth]blsfr.Element) {
+	for i := range state {
+		state[i].Add(&state[i], &poseidonRoundConstants[0][i])
+	}
+	for round := 0; round < poseidonFullRounds+poseidonPartialRounds; round++ {
+		full := round < poseidonFullRounds/2 ||
+			round >= poseidonFullRounds/2+poseidonPartialRounds
+		if full {
+			for i := range state {
+				poseidonSBox(&state[i])
+			}
+		} else {
+			poseidonSBox(&state[poseidonWidth-1])
+		}
+		var next [poseidonWidth]blsfr.Element
+		if round+1 < len(poseidonRoundConstants) {
+			next = poseidonRoundConstants[round+1]
+		}
+		for i := range next {
+			for j := range state {
+				var product blsfr.Element
+				product.Mul(&poseidonMDS[i][j], &state[j])
+				next[i].Add(&next[i], &product)
+			}
+		}
+		*state = next
+	}
+}
+
+func poseidonSBox(value *blsfr.Element) {
+	var square, fourth blsfr.Element
+	square.Square(value)
+	fourth.Square(&square)
+	value.Mul(&fourth, value)
+}
+
+// FieldFromLittleEndian decodes a canonical little-endian BLS scalar.
+func FieldFromLittleEndian(data []byte) (blsfr.Element, error) {
+	if len(data) > blsfr.Bytes {
+		return blsfr.Element{}, errors.New("bls scalar encoding exceeds 32 bytes")
+	}
+	var encoded [blsfr.Bytes]byte
+	for i, value := range data {
+		encoded[len(encoded)-1-i] = value
+	}
+	var result blsfr.Element
+	err := result.SetBytesCanonical(encoded[:])
+	return result, err
+}
+
+// FieldLittleEndian returns the canonical little-endian scalar encoding with
+// trailing zero bytes removed.
+func FieldLittleEndian(value blsfr.Element) []byte {
+	encoded := value.Bytes()
+	result := make([]byte, len(encoded))
+	for i := range encoded {
+		result[i] = encoded[len(encoded)-1-i]
+	}
+	for len(result) > 0 && result[len(result)-1] == 0 {
+		result = result[:len(result)-1]
+	}
+	return result
+}
+
+// DegradePersistentHash maps a 32-byte persistent hash into the transient
+// field representation used by Midnight Merkle-tree leaves.
+func DegradePersistentHash(hash [32]byte) blsfr.Element {
+	result, err := FieldFromLittleEndian(hash[:31])
+	if err != nil {
+		panic("31-byte persistent hash chunk must fit the BLS scalar field")
+	}
+	return result
+}

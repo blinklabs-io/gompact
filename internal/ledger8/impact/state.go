@@ -6,7 +6,9 @@ package impact
 import (
 	"fmt"
 
+	ledgercrypto "github.com/blinklabs-io/gompact/internal/ledger8/crypto"
 	"github.com/blinklabs-io/gompact/internal/ledger8/fab"
+	blsfr "github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
 )
 
 const (
@@ -39,6 +41,7 @@ type StateValue struct {
 	mapEntries []MapEntry
 	array      []StateValue
 	treeHeight uint8
+	treeLeaves map[uint64][32]byte
 }
 
 // Null returns an Impact null value.
@@ -156,6 +159,109 @@ func (v StateValue) MapInsert(key fab.AlignedValue, value StateValue) (StateValu
 	return result, nil
 }
 
+func (v StateValue) mapLookup(key fab.AlignedValue) (StateValue, error) {
+	if v.kind != StateMap {
+		return StateValue{}, fmt.Errorf("expected map, got state kind %d", v.kind)
+	}
+	for _, entry := range v.mapEntries {
+		if entry.Key.Equal(key) {
+			return entry.Value.Clone(), nil
+		}
+	}
+	return Null(), nil
+}
+
+func (v StateValue) mapRemove(key fab.AlignedValue) (StateValue, error) {
+	if v.kind != StateMap {
+		return StateValue{}, fmt.Errorf("expected map, got state kind %d", v.kind)
+	}
+	result := v.Clone()
+	for i, entry := range result.mapEntries {
+		if entry.Key.Equal(key) {
+			result.mapEntries = append(result.mapEntries[:i], result.mapEntries[i+1:]...)
+			break
+		}
+	}
+	return result, nil
+}
+
+func (v StateValue) arrayLookup(index uint8) (StateValue, error) {
+	if v.kind != StateArray {
+		return StateValue{}, fmt.Errorf("expected array, got state kind %d", v.kind)
+	}
+	if int(index) >= len(v.array) {
+		return StateValue{}, fmt.Errorf("array index %d exceeds length %d", index, len(v.array))
+	}
+	return v.array[index].Clone(), nil
+}
+
+func (v StateValue) arrayInsert(index uint8, value StateValue) (StateValue, error) {
+	if v.kind != StateArray {
+		return StateValue{}, fmt.Errorf("expected array, got state kind %d", v.kind)
+	}
+	if int(index) >= len(v.array) {
+		return StateValue{}, fmt.Errorf("array index %d exceeds length %d", index, len(v.array))
+	}
+	result := v.Clone()
+	result.array[index] = value.Clone()
+	return result, nil
+}
+
+func (v StateValue) treeLookup(index uint64) ([32]byte, bool, error) {
+	if v.kind != StateBoundedMerkleTree {
+		return [32]byte{}, false, fmt.Errorf(
+			"expected bounded Merkle tree, got state kind %d",
+			v.kind,
+		)
+	}
+	if index >= uint64(1)<<v.treeHeight {
+		return [32]byte{}, false, fmt.Errorf("merkle tree index %d is out of bounds", index)
+	}
+	hash, ok := v.treeLeaves[index]
+	return hash, ok, nil
+}
+
+func (v StateValue) treeUpdate(index uint64, hash [32]byte) (StateValue, error) {
+	if _, _, err := v.treeLookup(index); err != nil {
+		return StateValue{}, err
+	}
+	result := v.Clone()
+	if result.treeLeaves == nil {
+		result.treeLeaves = make(map[uint64][32]byte)
+	}
+	result.treeLeaves[index] = hash
+	return result, nil
+}
+
+func (v StateValue) treeRoot() (blsfr.Element, error) {
+	if v.kind != StateBoundedMerkleTree {
+		return blsfr.Element{}, fmt.Errorf(
+			"expected bounded Merkle tree, got state kind %d",
+			v.kind,
+		)
+	}
+	level := make(map[uint64]blsfr.Element, len(v.treeLeaves))
+	for index, hash := range v.treeLeaves {
+		level[index] = ledgercrypto.DegradePersistentHash(hash)
+	}
+	for range v.treeHeight {
+		parents := make(map[uint64]blsfr.Element, (len(level)+1)/2)
+		visited := make(map[uint64]bool, len(level))
+		for index := range level {
+			parent := index >> 1
+			if visited[parent] {
+				continue
+			}
+			visited[parent] = true
+			left := level[parent<<1]
+			right := level[parent<<1|1]
+			parents[parent] = ledgercrypto.PoseidonHash2(left, right)
+		}
+		level = parents
+	}
+	return level[0], nil
+}
+
 // Clone returns an independently mutable state snapshot.
 func (v StateValue) Clone() StateValue {
 	result := StateValue{
@@ -178,6 +284,12 @@ func (v StateValue) Clone() StateValue {
 		result.array = make([]StateValue, len(v.array))
 		for i := range v.array {
 			result.array[i] = v.array[i].Clone()
+		}
+	}
+	if v.treeLeaves != nil {
+		result.treeLeaves = make(map[uint64][32]byte, len(v.treeLeaves))
+		for index, hash := range v.treeLeaves {
+			result.treeLeaves[index] = hash
 		}
 	}
 	return result
