@@ -111,6 +111,11 @@ func (t *Transcript) AssertEmpty() error {
 	return nil
 }
 
+// Remaining returns the number of unread proof bytes.
+func (t *Transcript) Remaining() int {
+	return t.proof.Len()
+}
+
 func (t *Transcript) absorb(value []byte) {
 	_, _ = t.state.Write([]byte{commonPrefix})
 	_, _ = t.state.Write(value)
