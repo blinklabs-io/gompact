@@ -3,7 +3,14 @@
 
 package proof
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
+
+var ErrUnsupportedCircuitArchitecture = errors.New(
+	"unsupported ledger-8 circuit architecture",
+)
 
 const (
 	baseAdviceColumnCount    = 5
@@ -18,6 +25,24 @@ const (
 func BuildBaseCircuitMetadata(
 	rangeCheckColumns uint8,
 ) (CircuitMetadata, error) {
+	return BuildCircuitMetadata(Architecture{
+		Pow2RangeColumns: rangeCheckColumns,
+	})
+}
+
+// BuildCircuitMetadata constructs ledger-8 constraint metadata for a decoded
+// verifier-key architecture.
+func BuildCircuitMetadata(
+	architecture Architecture,
+) (CircuitMetadata, error) {
+	if feature := unsupportedCircuitFeature(architecture); feature != "" {
+		return CircuitMetadata{}, fmt.Errorf(
+			"%w: %s",
+			ErrUnsupportedCircuitArchitecture,
+			feature,
+		)
+	}
+	rangeCheckColumns := architecture.Pow2RangeColumns
 	if rangeCheckColumns == 0 ||
 		rangeCheckColumns > maxRangeCheckColumnCount {
 		return CircuitMetadata{}, constraintSystemError(fmt.Sprintf(
@@ -28,7 +53,11 @@ func BuildBaseCircuitMetadata(
 	}
 
 	var builder ConstraintSystemBuilder
-	adviceColumns := make([]CircuitColumn, baseAdviceColumnCount)
+	adviceColumnCount := baseAdviceColumnCount
+	if architecture.Jubjub {
+		adviceColumnCount = jubjubAdviceColumnCount
+	}
+	adviceColumns := make([]CircuitColumn, adviceColumnCount)
 	for index := range adviceColumns {
 		adviceColumns[index] = builder.AdviceColumn()
 	}
@@ -41,7 +70,7 @@ func BuildBaseCircuitMetadata(
 
 	if err := configureBaseArithmetic(
 		&builder,
-		adviceColumns,
+		adviceColumns[:baseAdviceColumnCount],
 		fixedColumns,
 		committedInstance,
 		instance,
@@ -54,7 +83,39 @@ func BuildBaseCircuitMetadata(
 	); err != nil {
 		return CircuitMetadata{}, err
 	}
+	if architecture.Jubjub {
+		if err := configureJubjub(&builder, adviceColumns); err != nil {
+			return CircuitMetadata{}, err
+		}
+	}
 	return builder.Metadata()
+}
+
+func unsupportedCircuitFeature(architecture Architecture) string {
+	switch {
+	case architecture.Poseidon:
+		return "Poseidon"
+	case architecture.SHA256:
+		return "SHA256"
+	case architecture.SHA512:
+		return "SHA512"
+	case architecture.Keccak256:
+		return "Keccak256"
+	case architecture.SHA3_256:
+		return "SHA3_256"
+	case architecture.Blake2b:
+		return "Blake2b"
+	case architecture.Secp256k1:
+		return "Secp256k1"
+	case architecture.BLS12381:
+		return "BLS12381"
+	case architecture.Base64:
+		return "Base64"
+	case architecture.Automaton:
+		return "Automaton"
+	default:
+		return ""
+	}
 }
 
 func configureBaseArithmetic(
@@ -240,7 +301,7 @@ func addProduct(
 	left Expression,
 	right Expression,
 ) (Expression, error) {
-	product, err := left.Multiply(right)
+	product, err := multiplyExpressions(left, right)
 	if err != nil {
 		return Expression{}, err
 	}
@@ -253,13 +314,28 @@ func addTripleProduct(
 	second Expression,
 	third Expression,
 ) (Expression, error) {
-	product, err := first.Multiply(second)
-	if err != nil {
-		return Expression{}, err
-	}
-	product, err = product.Multiply(third)
+	product, err := multiplyExpressions(first, second, third)
 	if err != nil {
 		return Expression{}, err
 	}
 	return accumulator.Add(product), nil
+}
+
+func multiplyExpressions(
+	expressions ...Expression,
+) (Expression, error) {
+	if len(expressions) < 2 {
+		return Expression{}, constraintSystemError(
+			"product needs at least two expressions",
+		)
+	}
+	product := expressions[0]
+	var err error
+	for _, expression := range expressions[1:] {
+		product, err = product.Multiply(expression)
+		if err != nil {
+			return Expression{}, err
+		}
+	}
+	return product, nil
 }
