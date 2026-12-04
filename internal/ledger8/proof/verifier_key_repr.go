@@ -124,7 +124,14 @@ func formatPinnedConstraintSystem(metadata CircuitMetadata) (string, error) {
 	}
 	result.WriteString(gates)
 	result.WriteString(", advice_queries: ")
-	result.WriteString(formatPolynomialQueries(metadata.AdviceQueries, "Advice"))
+	adviceQueries, err := formatAdviceQueries(
+		metadata.AdviceQueries,
+		metadata.AdvicePhases,
+	)
+	if err != nil {
+		return "", err
+	}
+	result.WriteString(adviceQueries)
 	result.WriteString(", instance_queries: ")
 	result.WriteString(formatInstanceQueries(metadata.InstanceQueries))
 	result.WriteString(", fixed_queries: ")
@@ -183,7 +190,7 @@ func formatPinnedConstraintSystem(metadata CircuitMetadata) (string, error) {
 		result.WriteString(formatColumn(column, "Fixed"))
 	}
 	result.WriteString("], minimum_degree: ")
-	if metadata.MinimumDegree == 0 {
+	if metadata.MinimumDegree == 0 && !metadata.HasMinimumDegree {
 		result.WriteString("None")
 	} else {
 		result.WriteString("Some(")
@@ -224,6 +231,29 @@ func formatPolynomialQueries(queries []PolynomialQuery, kind string) string {
 	}
 	result.WriteByte(']')
 	return result.String()
+}
+
+func formatAdviceQueries(
+	queries []PolynomialQuery,
+	phases []uint8,
+) (string, error) {
+	var result strings.Builder
+	result.WriteByte('[')
+	for index, query := range queries {
+		if query.Column < 0 || query.Column >= len(phases) {
+			return "", verifierKeyRepresentationError("invalid advice query column")
+		}
+		if index > 0 {
+			result.WriteString(", ")
+		}
+		result.WriteByte('(')
+		result.WriteString(formatAdviceColumn(query.Column, phases[query.Column]))
+		result.WriteString(", Rotation(")
+		result.WriteString(strconv.FormatInt(int64(query.Rotation), 10))
+		result.WriteString("))")
+	}
+	result.WriteByte(']')
+	return result.String(), nil
 }
 
 func formatInstanceQueries(queries []InstanceQuery) string {
@@ -274,7 +304,17 @@ func formatPermutationColumns(metadata CircuitMetadata) (string, error) {
 		default:
 			return "", verifierKeyRepresentationError("unknown permutation column kind")
 		}
-		result.WriteString(formatColumn(queryColumn, kind))
+		if column.Kind == AdviceColumn {
+			if queryColumn < 0 || queryColumn >= len(metadata.AdvicePhases) {
+				return "", verifierKeyRepresentationError("invalid advice permutation column")
+			}
+			result.WriteString(formatAdviceColumn(
+				queryColumn,
+				metadata.AdvicePhases[queryColumn],
+			))
+		} else {
+			result.WriteString(formatColumn(queryColumn, kind))
+		}
 	}
 	result.WriteByte(']')
 	return result.String(), nil
@@ -285,6 +325,17 @@ func formatColumn(index int, kind string) string {
 		"Column { index: %d, column_type: %s }",
 		index,
 		kind,
+	)
+}
+
+func formatAdviceColumn(index int, phase uint8) string {
+	if phase == 0 {
+		return formatColumn(index, "Advice")
+	}
+	return fmt.Sprintf(
+		"Column { index: %d, column_type: Advice { phase: Phase(%d) } }",
+		index,
+		phase,
 	)
 }
 
@@ -328,7 +379,14 @@ func formatExpression(
 			if err != nil {
 				return "", err
 			}
-			stack = append(stack, formatQueryExpression("Advice", instruction.index, query))
+			if query.Column < 0 || query.Column >= len(metadata.AdvicePhases) {
+				return "", verifierKeyRepresentationError("invalid advice column")
+			}
+			stack = append(stack, formatAdviceQueryExpression(
+				instruction.index,
+				query,
+				metadata.AdvicePhases[query.Column],
+			))
 		case expressionInstance:
 			query, err := expressionInstanceQuery(metadata.InstanceQueries, instruction.index)
 			if err != nil {
@@ -414,6 +472,23 @@ func formatQueryExpression(
 		queryIndex,
 		query.Column,
 		query.Rotation,
+	)
+}
+
+func formatAdviceQueryExpression(
+	queryIndex uint32,
+	query PolynomialQuery,
+	phase uint8,
+) string {
+	if phase == 0 {
+		return formatQueryExpression("Advice", queryIndex, query)
+	}
+	return fmt.Sprintf(
+		"Advice { query_index: %d, column_index: %d, rotation: Rotation(%d), phase: Phase(%d) }",
+		queryIndex,
+		query.Column,
+		query.Rotation,
+		phase,
 	)
 }
 

@@ -21,6 +21,7 @@ const (
 	expressionAdvice
 	expressionInstance
 	expressionChallenge
+	expressionSelector
 	expressionNegate
 	expressionAdd
 	expressionMultiply
@@ -86,17 +87,38 @@ func (e Expression) Negated() Expression {
 
 // Add returns e + other.
 func (e Expression) Add(other Expression) Expression {
+	if e.isConstant(0) {
+		return cloneExpression(other)
+	}
+	if other.isConstant(0) {
+		return cloneExpression(e)
+	}
 	degree := max(e.degree, other.degree)
 	return e.binary(other, expressionAdd, degree)
 }
 
 // Subtract returns e - other.
 func (e Expression) Subtract(other Expression) Expression {
-	return e.Add(other.Negated())
+	if e.isConstant(0) {
+		return other.Negated()
+	}
+	if other.isConstant(0) {
+		return cloneExpression(e)
+	}
+	return e.binary(other.Negated(), expressionAdd, max(e.degree, other.degree))
 }
 
 // Multiply returns e * other.
 func (e Expression) Multiply(other Expression) (Expression, error) {
+	if e.isConstant(0) || other.isConstant(0) {
+		return ConstantExpression(blsfr.Element{}), nil
+	}
+	if e.isConstant(1) {
+		return cloneExpression(other), nil
+	}
+	if other.isConstant(1) {
+		return cloneExpression(e), nil
+	}
 	if math.MaxUint32-e.degree < other.degree {
 		return Expression{}, fmt.Errorf(
 			"%w: polynomial degree overflow",
@@ -104,6 +126,15 @@ func (e Expression) Multiply(other Expression) (Expression, error) {
 		)
 	}
 	return e.binary(other, expressionMultiply, e.degree+other.degree), nil
+}
+
+func (e Expression) isConstant(value uint64) bool {
+	if len(e.instructions) != 1 || e.instructions[0].op != expressionConstant {
+		return false
+	}
+	var expected blsfr.Element
+	expected.SetUint64(value)
+	return e.instructions[0].scalar.Equal(&expected)
 }
 
 // Scale returns scalar * e without increasing its polynomial degree.
@@ -146,6 +177,12 @@ func (e Expression) Evaluate(values ExpressionValues) (blsfr.Element, error) {
 				return blsfr.Element{}, err
 			}
 			stack = append(stack, value)
+		case expressionSelector:
+			return blsfr.Element{}, fmt.Errorf(
+				"%w: unconverted selector at instruction %d",
+				ErrInvalidConstraintExpression,
+				instructionIndex,
+			)
 		case expressionNegate, expressionScale:
 			if len(stack) < 1 {
 				return blsfr.Element{}, expressionStackError(instructionIndex)

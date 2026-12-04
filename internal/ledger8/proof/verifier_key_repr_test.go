@@ -162,3 +162,28 @@ func TestFormatPinnedConstraintSystemRustVector(t *testing.T) {
 		t.Fatalf("pinned constraint system:\n got: %s\nwant: %s", got, want)
 	}
 }
+
+func TestFormatPinnedConstraintSystemPhaseRustVector(t *testing.T) {
+	metadata := CircuitMetadata{
+		AdvicePhases:    []uint8{0, 1},
+		ChallengePhases: []uint8{0},
+		AdviceQueries:   []PolynomialQuery{{Column: 1}},
+		GateExpressions: []Expression{AdviceExpression(0)},
+	}
+	got, err := formatPinnedConstraintSystem(metadata)
+	if err != nil {
+		t.Fatalf("format pinned constraint system: %v", err)
+	}
+	want := "PinnedConstraintSystem { num_fixed_columns: 0, " +
+		"num_advice_columns: 2, num_instance_columns: 0, num_selectors: 0, " +
+		"num_challenges: 1, advice_column_phase: [Phase(0), Phase(1)], " +
+		"challenge_phase: [Phase(0)], gates: [Advice { query_index: 0, " +
+		"column_index: 1, rotation: Rotation(0), phase: Phase(1) }], " +
+		"advice_queries: [(Column { index: 1, column_type: Advice { phase: Phase(1) } }, " +
+		"Rotation(0))], instance_queries: [], fixed_queries: [], permutation: " +
+		"Argument { columns: [] }, lookups: [], trashcans: [], constants: [], " +
+		"minimum_degree: None }"
+	if got != want {
+		t.Fatalf("pinned constraint system:\n got: %s\nwant: %s", got, want)
+	}
+}

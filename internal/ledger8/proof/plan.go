@@ -32,6 +32,7 @@ type CircuitMetadata struct {
 	TrashArguments     []TrashArgumentConfig
 	Constants          []int
 	MinimumDegree      int
+	HasMinimumDegree   bool
 }
 
 // VerificationPlan is an immutable collection of mutually compatible plans

@@ -5,6 +5,7 @@ package proof
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	blsfr "github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
@@ -56,6 +57,56 @@ func TestExpressionScaleAndNegate(t *testing.T) {
 	want.SetInt64(-36)
 	if !result.Equal(&want) || expression.Degree() != 1 {
 		t.Fatalf("scaled expression = %s, degree %d", result.String(), expression.Degree())
+	}
+}
+
+func TestExpressionSimplifiesConstantsLikeRust(t *testing.T) {
+	zero := ConstantExpression(blsfr.Element{})
+	one := ConstantExpression(scalarFromUint64(1))
+	advice := AdviceExpression(0)
+	tests := []struct {
+		name string
+		got  Expression
+		want string
+	}{
+		{name: "zero plus", got: zero.Add(advice), want: "Advice"},
+		{name: "plus zero", got: advice.Add(zero), want: "Advice"},
+		{name: "zero minus", got: zero.Subtract(advice), want: "Negated"},
+		{name: "minus zero", got: advice.Subtract(zero), want: "Advice"},
+	}
+	product, err := zero.Multiply(advice)
+	if err != nil {
+		t.Fatalf("multiply by zero: %v", err)
+	}
+	tests = append(tests, struct {
+		name string
+		got  Expression
+		want string
+	}{name: "zero product", got: product, want: "Constant"})
+	product, err = one.Multiply(advice)
+	if err != nil {
+		t.Fatalf("multiply by one: %v", err)
+	}
+	tests = append(tests, struct {
+		name string
+		got  Expression
+		want string
+	}{name: "one product", got: product, want: "Advice"})
+
+	metadata := CircuitMetadata{
+		AdvicePhases:  []uint8{0},
+		AdviceQueries: []PolynomialQuery{{Column: 0}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			formatted, err := formatExpression(test.got, metadata)
+			if err != nil {
+				t.Fatalf("format expression: %v", err)
+			}
+			if !strings.HasPrefix(formatted, test.want) {
+				t.Fatalf("expression = %s, want %s prefix", formatted, test.want)
+			}
+		})
 	}
 }
 
