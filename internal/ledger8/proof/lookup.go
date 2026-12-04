@@ -226,11 +226,11 @@ func evaluateLookupConstraints(
 	lLast blsfr.Element,
 	activeRows blsfr.Element,
 ) ([]blsfr.Element, error) {
-	input, err := compressLookupExpressions(argument.input, values, trace.Theta)
+	input, err := compressExpressions(argument.input, values, trace.Theta)
 	if err != nil {
 		return nil, err
 	}
-	table, err := compressLookupExpressions(argument.table, values, trace.Theta)
+	table, err := compressExpressions(argument.table, values, trace.Theta)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +274,7 @@ func evaluateLookupConstraints(
 	return constraints, nil
 }
 
-func compressLookupExpressions(
+func compressExpressions(
 	expressions []Expression,
 	values ExpressionValues,
 	theta blsfr.Element,
