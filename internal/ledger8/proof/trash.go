@@ -14,6 +14,7 @@ var ErrInvalidTrashArgument = errors.New("invalid ledger-8 trash argument")
 
 // TrashArgumentConfig describes one selector-relaxed constraint group.
 type TrashArgumentConfig struct {
+	Name        string
 	Selector    Expression
 	Constraints []Expression
 }

@@ -30,6 +30,7 @@ type CircuitMetadata struct {
 	GateExpressions    []Expression
 	LookupArguments    []LookupArgumentConfig
 	TrashArguments     []TrashArgumentConfig
+	Constants          []int
 	MinimumDegree      int
 }
 
@@ -38,6 +39,7 @@ type CircuitMetadata struct {
 type VerificationPlan struct {
 	valid        bool
 	publicInputs uint32
+	vkRepr       blsfr.Element
 	domain       EvaluationDomain
 	shape        ProofShape
 	gates        GatePlan
@@ -96,6 +98,10 @@ func CompileVerificationPlan(
 			minimumRows,
 		))
 	}
+	vkRepr, err := deriveVerifierKeyRepresentation(key, metadata, domain)
+	if err != nil {
+		return VerificationPlan{}, verificationPlanWrap(err)
+	}
 
 	shape, err := NewProofShape(ProofShapeConfig{
 		Degree:             degree,
@@ -149,6 +155,7 @@ func CompileVerificationPlan(
 	return VerificationPlan{
 		valid:        true,
 		publicInputs: key.PublicInputs,
+		vkRepr:       vkRepr,
 		domain:       domain,
 		shape:        shape,
 		gates:        gates,
@@ -203,6 +210,23 @@ func validateCircuitMetadata(metadata CircuitMetadata) error {
 				index,
 			))
 		}
+	}
+	seenConstants := make(map[int]struct{}, len(metadata.Constants))
+	for index, column := range metadata.Constants {
+		if column < 0 || column >= metadata.FixedColumns {
+			return verificationPlanError(fmt.Sprintf(
+				"constant %d has an invalid fixed column",
+				index,
+			))
+		}
+		if _, exists := seenConstants[column]; exists {
+			return verificationPlanError(fmt.Sprintf(
+				"constant %d repeats fixed column %d",
+				index,
+				column,
+			))
+		}
+		seenConstants[column] = struct{}{}
 	}
 	if err := validatePermutationColumns(metadata); err != nil {
 		return err

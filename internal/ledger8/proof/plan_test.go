@@ -201,6 +201,28 @@ func TestCompileVerificationPlanRejectsInvalidInput(t *testing.T) {
 				MinimumDegree: -1,
 			},
 		},
+		{
+			name: "constant column",
+			key: VerifierKey{
+				K:                4,
+				FixedCommitments: []bls12381.G1Affine{generator},
+			},
+			metadata: CircuitMetadata{
+				FixedColumns: 1,
+				Constants:    []int{1},
+			},
+		},
+		{
+			name: "duplicate constant",
+			key: VerifierKey{
+				K:                4,
+				FixedCommitments: []bls12381.G1Affine{generator},
+			},
+			metadata: CircuitMetadata{
+				FixedColumns: 1,
+				Constants:    []int{0, 0},
+			},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
