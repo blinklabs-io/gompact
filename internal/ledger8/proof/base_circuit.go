@@ -1,0 +1,265 @@
+// Copyright 2026 Blink Labs Software
+// SPDX-License-Identifier: Apache-2.0
+
+package proof
+
+import "fmt"
+
+const (
+	baseAdviceColumnCount    = 5
+	baseFixedColumnCount     = baseAdviceColumnCount + 4
+	parallelAddColumnCount   = 3
+	maxRangeCheckColumnCount = baseAdviceColumnCount - 1
+)
+
+// BuildBaseCircuitMetadata constructs the always-enabled ledger-8 arithmetic
+// and range-check constraint metadata. rangeCheckColumns is the number of
+// parallel range-check lookups configured by the circuit architecture.
+func BuildBaseCircuitMetadata(
+	rangeCheckColumns uint8,
+) (CircuitMetadata, error) {
+	if rangeCheckColumns == 0 ||
+		rangeCheckColumns > maxRangeCheckColumnCount {
+		return CircuitMetadata{}, constraintSystemError(fmt.Sprintf(
+			"range-check column count %d is outside 1..%d",
+			rangeCheckColumns,
+			maxRangeCheckColumnCount,
+		))
+	}
+
+	var builder ConstraintSystemBuilder
+	adviceColumns := make([]CircuitColumn, baseAdviceColumnCount)
+	for index := range adviceColumns {
+		adviceColumns[index] = builder.AdviceColumn()
+	}
+	fixedColumns := make([]CircuitColumn, baseFixedColumnCount)
+	for index := range fixedColumns {
+		fixedColumns[index] = builder.FixedColumn()
+	}
+	committedInstance := builder.InstanceColumn()
+	instance := builder.InstanceColumn()
+
+	if err := configureBaseArithmetic(
+		&builder,
+		adviceColumns,
+		fixedColumns,
+		committedInstance,
+		instance,
+	); err != nil {
+		return CircuitMetadata{}, err
+	}
+	if err := configureBaseRangeChecks(
+		&builder,
+		adviceColumns[1:1+int(rangeCheckColumns)],
+	); err != nil {
+		return CircuitMetadata{}, err
+	}
+	return builder.Metadata()
+}
+
+func configureBaseArithmetic(
+	builder *ConstraintSystemBuilder,
+	valueColumns []CircuitColumn,
+	fixedColumns []CircuitColumn,
+	committedInstance CircuitColumn,
+	instance CircuitColumn,
+) error {
+	qArithmetic := builder.SimpleSelector()
+	qBalance := builder.SimpleSelector()
+	qParallelAdd := builder.SimpleSelector()
+	qNextColumn := fixedColumns[0]
+	multiplyABColumn := fixedColumns[1]
+	multiplyACColumn := fixedColumns[2]
+	constantColumn := fixedColumns[3]
+	coefficientColumns := fixedColumns[4:]
+
+	fixedValuesColumn := builder.FixedColumn()
+	if err := builder.EnableEquality(fixedValuesColumn); err != nil {
+		return err
+	}
+	for _, column := range valueColumns {
+		if err := builder.EnableEquality(column); err != nil {
+			return err
+		}
+	}
+	if err := builder.EnableEquality(committedInstance); err != nil {
+		return err
+	}
+	if err := builder.EnableEquality(instance); err != nil {
+		return err
+	}
+
+	values, err := queryColumns(builder, valueColumns, 0)
+	if err != nil {
+		return err
+	}
+	nextValue, err := builder.QueryAdvice(valueColumns[0], 1)
+	if err != nil {
+		return err
+	}
+	coefficients, err := queryColumns(builder, coefficientColumns, 0)
+	if err != nil {
+		return err
+	}
+	qNext, err := builder.QueryFixed(qNextColumn, 0)
+	if err != nil {
+		return err
+	}
+	multiplyAB, err := builder.QueryFixed(multiplyABColumn, 0)
+	if err != nil {
+		return err
+	}
+	multiplyAC, err := builder.QueryFixed(multiplyACColumn, 0)
+	if err != nil {
+		return err
+	}
+	identity, err := builder.QueryFixed(constantColumn, 0)
+	if err != nil {
+		return err
+	}
+	for index := range values {
+		term, err := coefficients[index].Multiply(values[index])
+		if err != nil {
+			return err
+		}
+		identity = identity.Add(term)
+	}
+	identity, err = addProduct(identity, qNext, nextValue)
+	if err != nil {
+		return err
+	}
+	identity, err = addTripleProduct(
+		identity,
+		multiplyAB,
+		values[0],
+		values[1],
+	)
+	if err != nil {
+		return err
+	}
+	identity, err = addTripleProduct(
+		identity,
+		multiplyAC,
+		values[0],
+		values[2],
+	)
+	if err != nil {
+		return err
+	}
+	if err := builder.CreateSelectedGate(
+		qArithmetic,
+		[]CircuitConstraint{{Expression: identity}},
+	); err != nil {
+		return err
+	}
+
+	balance := values[1].Add(values[2]).
+		Subtract(values[3]).
+		Subtract(values[4])
+	if err := builder.CreateSelectedGate(
+		qBalance,
+		[]CircuitConstraint{{Expression: balance}},
+	); err != nil {
+		return err
+	}
+
+	parallelConstraints := make(
+		[]CircuitConstraint,
+		parallelAddColumnCount,
+	)
+	for index := range parallelAddColumnCount {
+		result, err := builder.QueryAdvice(valueColumns[index], 1)
+		if err != nil {
+			return err
+		}
+		constant, err := builder.QueryFixed(coefficientColumns[index], 0)
+		if err != nil {
+			return err
+		}
+		parallelConstraints[index].Expression = values[index].
+			Add(constant).
+			Subtract(result)
+	}
+	return builder.CreateSelectedGate(qParallelAdd, parallelConstraints)
+}
+
+func configureBaseRangeChecks(
+	builder *ConstraintSystemBuilder,
+	valueColumns []CircuitColumn,
+) error {
+	selector := builder.ComplexSelector()
+	tagColumn := builder.FixedColumn()
+	tagTable := builder.LookupTableColumn()
+	valueTable := builder.LookupTableColumn()
+
+	selected, err := builder.QuerySelector(selector)
+	if err != nil {
+		return err
+	}
+	tag, err := builder.QueryFixed(tagColumn, 0)
+	if err != nil {
+		return err
+	}
+	for _, column := range valueColumns {
+		value, err := builder.QueryAdvice(column, 0)
+		if err != nil {
+			return err
+		}
+		selectedValue, err := selected.Multiply(value)
+		if err != nil {
+			return err
+		}
+		if err := builder.Lookup([]CircuitTableLookup{
+			{Input: tag, Table: tagTable},
+			{Input: selectedValue, Table: valueTable},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func queryColumns(
+	builder *ConstraintSystemBuilder,
+	columns []CircuitColumn,
+	rotation int32,
+) ([]Expression, error) {
+	expressions := make([]Expression, len(columns))
+	for index, column := range columns {
+		expression, err := builder.QueryColumn(column, rotation)
+		if err != nil {
+			return nil, err
+		}
+		expressions[index] = expression
+	}
+	return expressions, nil
+}
+
+func addProduct(
+	accumulator Expression,
+	left Expression,
+	right Expression,
+) (Expression, error) {
+	product, err := left.Multiply(right)
+	if err != nil {
+		return Expression{}, err
+	}
+	return accumulator.Add(product), nil
+}
+
+func addTripleProduct(
+	accumulator Expression,
+	first Expression,
+	second Expression,
+	third Expression,
+) (Expression, error) {
+	product, err := first.Multiply(second)
+	if err != nil {
+		return Expression{}, err
+	}
+	product, err = product.Multiply(third)
+	if err != nil {
+		return Expression{}, err
+	}
+	return accumulator.Add(product), nil
+}

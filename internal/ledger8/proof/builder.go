@@ -41,6 +41,13 @@ type CircuitChallenge struct {
 	phase uint8
 }
 
+// CircuitTableColumn identifies a fixed column reserved for lookup-table
+// assignments. Its underlying fixed column is intentionally opaque.
+type CircuitTableColumn struct {
+	valid bool
+	index int
+}
+
 // CircuitConstraint associates the name used by additive constraints with
 // its polynomial expression.
 type CircuitConstraint struct {
@@ -52,6 +59,13 @@ type CircuitConstraint struct {
 type CircuitLookup struct {
 	Input Expression
 	Table Expression
+}
+
+// CircuitTableLookup pairs one lookup input expression with an allocated
+// lookup-table column.
+type CircuitTableLookup struct {
+	Input Expression
+	Table CircuitTableColumn
 }
 
 // ConstraintSystemBuilder reproduces the allocation and query semantics of
@@ -72,6 +86,7 @@ type ConstraintSystemBuilder struct {
 	lookups            []LookupArgumentConfig
 	trash              []TrashArgumentConfig
 	constants          []int
+	tableColumns       []int
 	minimumDegree      int
 	hasMinimumDegree   bool
 }
@@ -104,6 +119,14 @@ func (builder *ConstraintSystemBuilder) FixedColumn() CircuitColumn {
 	}
 	builder.fixedColumns++
 	return column
+}
+
+// LookupTableColumn allocates an opaque fixed column reserved for a lookup
+// table.
+func (builder *ConstraintSystemBuilder) LookupTableColumn() CircuitTableColumn {
+	column := builder.FixedColumn()
+	builder.tableColumns = append(builder.tableColumns, column.index)
+	return CircuitTableColumn{valid: true, index: column.index}
 }
 
 // InstanceColumn allocates an instance column.
@@ -202,13 +225,19 @@ func (builder *ConstraintSystemBuilder) QueryInstance(
 	query := InstanceQuery{Column: column.index, Rotation: rotation}
 	for index, existing := range builder.instanceQueries {
 		if existing == query {
-			return InstanceExpression(uint32(index)), nil // #nosec G115 -- existing slice index
+			return InstanceExpression(
+				uint32(index),
+			), nil // #nosec G115 -- existing slice index
 		}
 	}
 	if len(builder.instanceQueries) > math.MaxUint32 {
-		return Expression{}, constraintSystemError("instance query count exceeds uint32")
+		return Expression{}, constraintSystemError(
+			"instance query count exceeds uint32",
+		)
 	}
-	index := uint32(len(builder.instanceQueries)) // #nosec G115 -- checked above
+	index := uint32(
+		len(builder.instanceQueries),
+	) // #nosec G115 -- checked above
 	builder.instanceQueries = append(builder.instanceQueries, query)
 	return InstanceExpression(index), nil
 }
@@ -239,7 +268,9 @@ func (builder *ConstraintSystemBuilder) QueryChallenge(
 		builder.challengePhases[challenge.index] != challenge.phase {
 		return Expression{}, constraintSystemError("invalid challenge")
 	}
-	return ChallengeExpression(uint32(challenge.index)), nil // #nosec G115 -- validated above
+	return ChallengeExpression(
+		uint32(challenge.index),
+	), nil // #nosec G115 -- validated above
 }
 
 // QuerySelector returns a temporary selector expression. Metadata replaces it
@@ -344,7 +375,9 @@ func (builder *ConstraintSystemBuilder) createGate(
 	if selectorMode == 0 {
 		for _, constraint := range constraints {
 			if len(constraint.Expression.instructions) == 0 {
-				return constraintSystemError("gate has an uninitialized expression")
+				return constraintSystemError(
+					"gate has an uninitialized expression",
+				)
 			}
 			if _, err := builder.validateSelectorRules(constraint.Expression); err != nil {
 				return err
@@ -388,14 +421,20 @@ func (builder *ConstraintSystemBuilder) createGate(
 	expressions := make([]Expression, len(constraints))
 	for index, constraint := range constraints {
 		if len(constraint.Expression.instructions) == 0 {
-			return constraintSystemError("additive gate has an uninitialized expression")
+			return constraintSystemError(
+				"additive gate has an uninitialized expression",
+			)
 		}
-		containsSimple, err := builder.validateSelectorRules(constraint.Expression)
+		containsSimple, err := builder.validateSelectorRules(
+			constraint.Expression,
+		)
 		if err != nil {
 			return err
 		}
 		if containsSimple {
-			return constraintSystemError("additive gate constraint uses a simple selector")
+			return constraintSystemError(
+				"additive gate constraint uses a simple selector",
+			)
 		}
 		names[index] = constraint.Name
 		expressions[index] = cloneExpression(constraint.Expression)
@@ -420,8 +459,11 @@ func (builder *ConstraintSystemBuilder) LookupAny(
 		Table: make([]Expression, len(pairs)),
 	}
 	for index, pair := range pairs {
-		if len(pair.Input.instructions) == 0 || len(pair.Table.instructions) == 0 {
-			return constraintSystemError("lookup has an uninitialized expression")
+		if len(pair.Input.instructions) == 0 ||
+			len(pair.Table.instructions) == 0 {
+			return constraintSystemError(
+				"lookup has an uninitialized expression",
+			)
 		}
 		inputContainsSimple, err := builder.validateSelectorRules(pair.Input)
 		if err != nil {
@@ -441,24 +483,77 @@ func (builder *ConstraintSystemBuilder) LookupAny(
 	return nil
 }
 
+// Lookup adds one lookup argument whose table expressions are current-row
+// queries of allocated lookup-table columns.
+func (builder *ConstraintSystemBuilder) Lookup(
+	pairs []CircuitTableLookup,
+) error {
+	if len(pairs) == 0 {
+		return constraintSystemError("lookup has no expression pairs")
+	}
+	for _, pair := range pairs {
+		if len(pair.Input.instructions) == 0 {
+			return constraintSystemError(
+				"lookup has an uninitialized expression",
+			)
+		}
+		containsSimple, err := builder.validateSelectorRules(pair.Input)
+		if err != nil {
+			return err
+		}
+		if containsSimple {
+			return constraintSystemError(
+				"lookup uses a simple selector",
+			)
+		}
+		if err := builder.validateTableColumn(pair.Table); err != nil {
+			return err
+		}
+	}
+	lookupPairs := make([]CircuitLookup, len(pairs))
+	for index, pair := range pairs {
+		table, err := builder.QueryFixed(CircuitColumn{
+			valid: true,
+			kind:  FixedColumn,
+			index: pair.Table.index,
+		}, 0)
+		if err != nil {
+			return err
+		}
+		lookupPairs[index] = CircuitLookup{
+			Input: pair.Input,
+			Table: table,
+		}
+	}
+	return builder.LookupAny(lookupPairs)
+}
+
 // Metadata snapshots the configured circuit after replacing each selector
 // with a distinct fixed column at the current rotation.
 func (builder *ConstraintSystemBuilder) Metadata() (CircuitMetadata, error) {
 	metadata := CircuitMetadata{
-		AdvicePhases:       append([]uint8(nil), builder.advicePhases...),
-		ChallengePhases:    append([]uint8(nil), builder.challengePhases...),
-		InstanceColumns:    builder.instanceColumns,
-		InstanceQueries:    append([]InstanceQuery(nil), builder.instanceQueries...),
-		AdviceQueries:      append([]PolynomialQuery(nil), builder.adviceQueries...),
-		FixedColumns:       builder.fixedColumns,
-		FixedQueries:       append([]PolynomialQuery(nil), builder.fixedQueries...),
-		PermutationColumns: append([]PermutationColumn(nil), builder.permutationColumns...),
-		GateExpressions:    cloneExpressions(builder.gates),
-		LookupArguments:    cloneLookupConfigs(builder.lookups),
-		TrashArguments:     cloneTrashConfigs(builder.trash),
-		Constants:          append([]int(nil), builder.constants...),
-		MinimumDegree:      builder.minimumDegree,
-		HasMinimumDegree:   builder.hasMinimumDegree,
+		AdvicePhases:    append([]uint8(nil), builder.advicePhases...),
+		ChallengePhases: append([]uint8(nil), builder.challengePhases...),
+		InstanceColumns: builder.instanceColumns,
+		InstanceQueries: append(
+			[]InstanceQuery(nil),
+			builder.instanceQueries...),
+		AdviceQueries: append(
+			[]PolynomialQuery(nil),
+			builder.adviceQueries...),
+		FixedColumns: builder.fixedColumns,
+		FixedQueries: append(
+			[]PolynomialQuery(nil),
+			builder.fixedQueries...),
+		PermutationColumns: append(
+			[]PermutationColumn(nil),
+			builder.permutationColumns...),
+		GateExpressions:  cloneExpressions(builder.gates),
+		LookupArguments:  cloneLookupConfigs(builder.lookups),
+		TrashArguments:   cloneTrashConfigs(builder.trash),
+		Constants:        append([]int(nil), builder.constants...),
+		MinimumDegree:    builder.minimumDegree,
+		HasMinimumDegree: builder.hasMinimumDegree,
 	}
 	replacements := make([]Expression, len(builder.selectors))
 	for index := range builder.selectors {
@@ -562,6 +657,21 @@ func (builder *ConstraintSystemBuilder) validateSelector(
 	return nil
 }
 
+func (builder *ConstraintSystemBuilder) validateTableColumn(
+	column CircuitTableColumn,
+) error {
+	if !column.valid || column.index < 0 ||
+		column.index >= builder.fixedColumns {
+		return constraintSystemError("invalid lookup-table column")
+	}
+	for _, index := range builder.tableColumns {
+		if index == column.index {
+			return nil
+		}
+	}
+	return constraintSystemError("invalid lookup-table column")
+}
+
 func (builder *ConstraintSystemBuilder) validateSelectorRules(
 	expression Expression,
 ) (bool, error) {
@@ -573,16 +683,22 @@ func (builder *ConstraintSystemBuilder) validateSelectorRules(
 			stack = append(stack, false)
 		case expressionSelector:
 			if uint64(instruction.index) >= uint64(len(builder.selectors)) {
-				return false, constraintSystemError("expression uses an invalid selector")
+				return false, constraintSystemError(
+					"expression uses an invalid selector",
+				)
 			}
 			stack = append(stack, !builder.selectors[instruction.index].complex)
 		case expressionNegate, expressionScale:
 			if len(stack) < 1 {
-				return false, constraintSystemError("expression stack underflow")
+				return false, constraintSystemError(
+					"expression stack underflow",
+				)
 			}
 		case expressionAdd, expressionMultiply:
 			if len(stack) < 2 {
-				return false, constraintSystemError("expression stack underflow")
+				return false, constraintSystemError(
+					"expression stack underflow",
+				)
 			}
 			right := stack[len(stack)-1]
 			left := stack[len(stack)-2]
@@ -599,7 +715,9 @@ func (builder *ConstraintSystemBuilder) validateSelectorRules(
 			}
 			stack = append(stack, left || right)
 		default:
-			return false, constraintSystemError("expression has an unknown instruction")
+			return false, constraintSystemError(
+				"expression has an unknown instruction",
+			)
 		}
 	}
 	if len(stack) != 1 {
@@ -668,11 +786,15 @@ func replaceSelectorExpressions(
 				continue
 			}
 			if uint64(instruction.index) >= uint64(len(replacements)) {
-				return nil, constraintSystemError("expression uses an invalid selector")
+				return nil, constraintSystemError(
+					"expression uses an invalid selector",
+				)
 			}
 			replacement := replacements[instruction.index]
 			if len(replacement.instructions) != 1 {
-				return nil, constraintSystemError("selector replacement is not a leaf")
+				return nil, constraintSystemError(
+					"selector replacement is not a leaf",
+				)
 			}
 			*instruction = replacement.instructions[0]
 		}

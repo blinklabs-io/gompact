@@ -271,6 +271,67 @@ func TestConstraintSystemBuilderRecordsZeroMinimumDegree(t *testing.T) {
 	}
 }
 
+func TestConstraintSystemBuilderLookupTableColumn(t *testing.T) {
+	var builder ConstraintSystemBuilder
+	advice := builder.AdviceColumn()
+	table := builder.LookupTableColumn()
+	input := mustQueryColumn(t, &builder, advice, 0)
+	if err := builder.Lookup([]CircuitTableLookup{{
+		Input: input,
+		Table: table,
+	}}); err != nil {
+		t.Fatalf("create table lookup: %v", err)
+	}
+	metadata, err := builder.Metadata()
+	if err != nil {
+		t.Fatalf("build metadata: %v", err)
+	}
+	want := CircuitMetadata{
+		AdvicePhases:  []uint8{0},
+		AdviceQueries: []PolynomialQuery{{Column: 0}},
+		FixedColumns:  1,
+		FixedQueries:  []PolynomialQuery{{Column: 0}},
+		LookupArguments: []LookupArgumentConfig{{
+			Input: []Expression{input},
+			Table: []Expression{FixedExpression(0)},
+		}},
+	}
+	assertPinnedMetadataEqual(t, metadata, want)
+
+	if err := builder.Lookup([]CircuitTableLookup{{
+		Input: input,
+		Table: CircuitTableColumn{},
+	}}); !errors.Is(err, ErrInvalidConstraintSystem) {
+		t.Fatalf("zero table column error = %v", err)
+	}
+}
+
+func TestConstraintSystemBuilderRejectsSimpleSelectorTableLookup(t *testing.T) {
+	var builder ConstraintSystemBuilder
+	table := builder.LookupTableColumn()
+	selector := builder.SimpleSelector()
+	input, err := builder.QuerySelector(selector)
+	if err != nil {
+		t.Fatalf("query selector: %v", err)
+	}
+	if err := builder.Lookup([]CircuitTableLookup{{
+		Input: input,
+		Table: table,
+	}}); !errors.Is(err, ErrInvalidConstraintSystem) {
+		t.Fatalf("simple selector lookup error = %v", err)
+	}
+	metadata, err := builder.Metadata()
+	if err != nil {
+		t.Fatalf("build metadata: %v", err)
+	}
+	if len(metadata.FixedQueries) != 1 {
+		t.Fatalf(
+			"fixed queries after rejected lookup = %d, want selector only",
+			len(metadata.FixedQueries),
+		)
+	}
+}
+
 func mustEnableEquality(
 	t *testing.T,
 	builder *ConstraintSystemBuilder,
