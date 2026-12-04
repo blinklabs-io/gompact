@@ -85,11 +85,13 @@ func NewLookupPlan(config LookupPlanConfig) (LookupPlan, error) {
 	}, nil
 }
 
-// LookupArgument contains constraint evaluations grouped by proof and the
-// ordered polynomial-opening queries for all lookup arguments.
+// LookupArgument contains constraint evaluations and polynomial-opening
+// queries grouped by proof. Queries retains the complete flattened order for
+// callers that do not need to interleave other proof arguments.
 type LookupArgument struct {
-	Constraints [][]blsfr.Element
-	Queries     []VerifierQuery
+	Constraints  [][]blsfr.Element
+	ProofQueries [][]VerifierQuery
+	Queries      []VerifierQuery
 }
 
 // EvaluateLookupArgument derives lookup constraints and opening queries from
@@ -139,7 +141,8 @@ func EvaluateLookupArgument(
 	activeRows.Sub(&one, &activeRows)
 
 	result := LookupArgument{
-		Constraints: make([][]blsfr.Element, len(trace.Lookups)),
+		Constraints:  make([][]blsfr.Element, len(trace.Lookups)),
+		ProofQueries: make([][]VerifierQuery, len(trace.Lookups)),
 	}
 	for proofIndex, lookups := range trace.Lookups {
 		if len(lookups) != len(plan.arguments) {
@@ -184,8 +187,8 @@ func EvaluateLookupArgument(
 			productCommitment := NewCommitment(lookup.ProductCommitment)
 			inputCommitment := NewCommitment(lookup.PermutedInputCommitment)
 			tableCommitment := NewCommitment(lookup.PermutedTableCommitment)
-			result.Queries = append(
-				result.Queries,
+			result.ProofQueries[proofIndex] = append(
+				result.ProofQueries[proofIndex],
 				NewVerifierQuery(
 					trace.X,
 					productCommitment,
@@ -213,6 +216,9 @@ func EvaluateLookupArgument(
 				),
 			)
 		}
+		result.Queries = append(
+			result.Queries,
+			result.ProofQueries[proofIndex]...)
 	}
 	return result, nil
 }

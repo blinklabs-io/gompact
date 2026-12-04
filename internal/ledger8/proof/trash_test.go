@@ -57,6 +57,12 @@ func TestEvaluateTrashArgumentRustVector(t *testing.T) {
 		!argument.Queries[0].Evaluation.Equal(&trace.Trash[0][0].Evaluation) {
 		t.Fatalf("unexpected opening queries: %v", argument.Queries)
 	}
+	if len(argument.ProofQueries) != 1 || len(argument.ProofQueries[0]) != 1 {
+		t.Fatalf(
+			"unexpected grouped opening queries: %+v",
+			argument.ProofQueries,
+		)
+	}
 }
 
 func TestTrashPlanSnapshotsExpressions(t *testing.T) {

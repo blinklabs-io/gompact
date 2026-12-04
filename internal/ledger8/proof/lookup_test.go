@@ -83,6 +83,12 @@ func TestEvaluateLookupArgumentRustVector(t *testing.T) {
 	if len(argument.Queries) != 5 {
 		t.Fatalf("got %d opening queries, want 5", len(argument.Queries))
 	}
+	if len(argument.ProofQueries) != 1 || len(argument.ProofQueries[0]) != 5 {
+		t.Fatalf(
+			"unexpected grouped opening queries: %+v",
+			argument.ProofQueries,
+		)
+	}
 	assertScalarEqual(
 		t,
 		argument.Queries[3].Point,

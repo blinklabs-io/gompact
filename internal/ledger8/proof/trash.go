@@ -59,11 +59,13 @@ func NewTrashPlan(arguments []TrashArgumentConfig) (TrashPlan, error) {
 	return TrashPlan{valid: true, arguments: result}, nil
 }
 
-// TrashArgument contains constraint evaluations grouped by proof and the
-// ordered trash-polynomial opening queries.
+// TrashArgument contains constraint evaluations and trash-polynomial opening
+// queries grouped by proof. Queries retains the complete flattened order for
+// callers that do not need to interleave other proof arguments.
 type TrashArgument struct {
-	Constraints [][]blsfr.Element
-	Queries     []VerifierQuery
+	Constraints  [][]blsfr.Element
+	ProofQueries [][]VerifierQuery
+	Queries      []VerifierQuery
 }
 
 // EvaluateTrashArgument derives trash constraints and opening queries from a
@@ -83,7 +85,8 @@ func EvaluateTrashArgument(
 	}
 
 	result := TrashArgument{
-		Constraints: make([][]blsfr.Element, len(trace.Trash)),
+		Constraints:  make([][]blsfr.Element, len(trace.Trash)),
+		ProofQueries: make([][]VerifierQuery, len(trace.Trash)),
 	}
 	for proofIndex, trashValues := range trace.Trash {
 		if len(trashValues) != len(plan.arguments) {
@@ -131,12 +134,18 @@ func EvaluateTrashArgument(
 				&compressed,
 				&correction,
 			)
-			result.Queries = append(result.Queries, NewVerifierQuery(
-				trace.X,
-				NewCommitment(trashValue.Commitment),
-				trashValue.Evaluation,
-			))
+			result.ProofQueries[proofIndex] = append(
+				result.ProofQueries[proofIndex],
+				NewVerifierQuery(
+					trace.X,
+					NewCommitment(trashValue.Commitment),
+					trashValue.Evaluation,
+				),
+			)
 		}
+		result.Queries = append(
+			result.Queries,
+			result.ProofQueries[proofIndex]...)
 	}
 	return result, nil
 }

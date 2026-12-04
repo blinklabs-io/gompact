@@ -22,7 +22,12 @@ func TestEvaluatePermutationArgumentRustVector(t *testing.T) {
 			{Kind: InstanceColumn, Evaluation: 0},
 			{Kind: AdviceColumn, Evaluation: 1},
 		},
-		Commitments: []bls12381.G1Affine{generator, generator, generator, generator},
+		Commitments: []bls12381.G1Affine{
+			generator,
+			generator,
+			generator,
+			generator,
+		},
 	})
 	if err != nil {
 		t.Fatalf("construct permutation plan: %v", err)
@@ -32,11 +37,13 @@ func TestEvaluatePermutationArgumentRustVector(t *testing.T) {
 		t.Fatalf("construct domain: %v", err)
 	}
 	trace := ProofTrace{
-		Beta:              scalarFromUint64(13),
-		Gamma:             scalarFromUint64(17),
-		X:                 scalarFromUint64(42),
-		AdviceEvaluations: [][]blsfr.Element{{scalarFromUint64(3), scalarFromUint64(11)}},
-		FixedEvaluations:  []blsfr.Element{scalarFromUint64(5)},
+		Beta:  scalarFromUint64(13),
+		Gamma: scalarFromUint64(17),
+		X:     scalarFromUint64(42),
+		AdviceEvaluations: [][]blsfr.Element{
+			{scalarFromUint64(3), scalarFromUint64(11)},
+		},
+		FixedEvaluations: []blsfr.Element{scalarFromUint64(5)},
 		PermutationValues: []blsfr.Element{
 			scalarFromUint64(19),
 			scalarFromUint64(23),
@@ -75,7 +82,8 @@ func TestEvaluatePermutationArgumentRustVector(t *testing.T) {
 		"04833af4b5642bda7a53b8ffe463d8cc73668e96180f5711ebea707114f14059",
 		"38354db87927ac92e63f1da34ff5aa834086fc9f2cdb0f24bca307818bb24963",
 	}
-	if len(argument.Constraints) != 1 || len(argument.Constraints[0]) != len(want) {
+	if len(argument.Constraints) != 1 ||
+		len(argument.Constraints[0]) != len(want) {
 		t.Fatalf("unexpected constraint shape: %v", argument.Constraints)
 	}
 	for index := range want {
@@ -83,6 +91,10 @@ func TestEvaluatePermutationArgumentRustVector(t *testing.T) {
 	}
 	if len(argument.Queries) != 9 {
 		t.Fatalf("got %d opening queries, want 9", len(argument.Queries))
+	}
+	if len(argument.ProofQueries) != 1 || len(argument.ProofQueries[0]) != 5 ||
+		len(argument.CommonQueries) != 4 {
+		t.Fatalf("unexpected grouped opening queries: %+v", argument)
 	}
 	assertScalarEqual(
 		t,
@@ -120,7 +132,8 @@ func TestPermutationPlanSnapshotsConfiguration(t *testing.T) {
 	}
 	columns[0].Kind = PolynomialColumnKind(99)
 	commitments[0].SetInfinity()
-	if plan.columns[0].Kind != AdviceColumn || plan.commitments[0].IsInfinity() {
+	if plan.columns[0].Kind != AdviceColumn ||
+		plan.commitments[0].IsInfinity() {
 		t.Fatal("permutation plan retained caller-owned configuration storage")
 	}
 }
@@ -164,7 +177,13 @@ func TestEvaluatePermutationArgumentRejectsInvalidInput(t *testing.T) {
 		{name: "domain", plan: plan, trace: &trace, instances: instances},
 		{name: "trace", plan: plan, domain: &domain, instances: instances},
 		{name: "proof count", plan: plan, domain: &domain, trace: &trace},
-		{name: "last evaluation", plan: plan, domain: &domain, trace: &badLast, instances: instances},
+		{
+			name:      "last evaluation",
+			plan:      plan,
+			domain:    &domain,
+			trace:     &badLast,
+			instances: instances,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -185,12 +204,23 @@ func TestNewPermutationPlanRejectsInvalidInput(t *testing.T) {
 	tests := []PermutationPlanConfig{
 		{Degree: 2},
 		{Degree: 3, BlindingFactors: -1},
-		{Degree: 3, Columns: []PermutationColumn{{Kind: PolynomialColumnKind(99)}}, Commitments: []bls12381.G1Affine{{}}},
-		{Degree: 3, Columns: []PermutationColumn{{Evaluation: -1}}, Commitments: []bls12381.G1Affine{{}}},
+		{
+			Degree:      3,
+			Columns:     []PermutationColumn{{Kind: PolynomialColumnKind(99)}},
+			Commitments: []bls12381.G1Affine{{}},
+		},
+		{
+			Degree:      3,
+			Columns:     []PermutationColumn{{Evaluation: -1}},
+			Commitments: []bls12381.G1Affine{{}},
+		},
 		{Degree: 3, Columns: []PermutationColumn{{}}},
 	}
 	for _, config := range tests {
-		if _, err := NewPermutationPlan(config); !errors.Is(err, ErrInvalidPermutationArgument) {
+		if _, err := NewPermutationPlan(config); !errors.Is(
+			err,
+			ErrInvalidPermutationArgument,
+		) {
 			t.Fatalf("error = %v", err)
 		}
 	}

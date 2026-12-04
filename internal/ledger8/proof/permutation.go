@@ -12,7 +12,9 @@ import (
 	blsfr "github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
 )
 
-var ErrInvalidPermutationArgument = errors.New("invalid ledger-8 permutation argument")
+var ErrInvalidPermutationArgument = errors.New(
+	"invalid ledger-8 permutation argument",
+)
 
 // PolynomialColumnKind identifies the evaluation list containing a
 // permutation column.
@@ -92,17 +94,23 @@ func NewPermutationPlan(config PermutationPlanConfig) (PermutationPlan, error) {
 		degree:          config.Degree,
 		blindingFactors: config.BlindingFactors,
 		columns:         append([]PermutationColumn(nil), config.Columns...),
-		commitments:     append([]bls12381.G1Affine(nil), config.Commitments...),
+		commitments: append(
+			[]bls12381.G1Affine(nil),
+			config.Commitments...),
 		columnsPerSet:   columnsPerSet,
 		permutationSets: sets,
 	}, nil
 }
 
-// PermutationArgument contains constraint evaluations grouped by proof and
-// the ordered polynomial-opening queries for all proofs.
+// PermutationArgument contains constraint evaluations and polynomial-opening
+// queries grouped by proof, followed by the common permutation queries.
+// Queries retains the complete flattened order for callers that do not need
+// to interleave other proof arguments.
 type PermutationArgument struct {
-	Constraints [][]blsfr.Element
-	Queries     []VerifierQuery
+	Constraints   [][]blsfr.Element
+	ProofQueries  [][]VerifierQuery
+	CommonQueries []VerifierQuery
+	Queries       []VerifierQuery
 }
 
 // EvaluatePermutationArgument derives the permutation constraints and opening
@@ -116,12 +124,20 @@ func EvaluatePermutationArgument(
 	if !plan.valid {
 		return PermutationArgument{}, permutationError("uninitialized plan")
 	}
+	quotientDegree := uint64(plan.degree - 1) // #nosec G115 -- degree is validated
 	if domain == nil || domain.n == 0 ||
-		domain.quotientPolyDegree != uint64(plan.degree-1) { // #nosec G115 -- degree is validated
-		return PermutationArgument{}, permutationError("incompatible evaluation domain")
+		domain.quotientPolyDegree != quotientDegree {
+		return PermutationArgument{}, permutationError(
+			"incompatible evaluation domain",
+		)
 	}
-	if uint64(plan.blindingFactors+1) >= domain.n { // #nosec G115 -- count is validated
-		return PermutationArgument{}, permutationError("blinding factors consume the domain")
+	blindingRows := uint64(
+		plan.blindingFactors + 1,
+	) // #nosec G115 -- count is validated
+	if blindingRows >= domain.n {
+		return PermutationArgument{}, permutationError(
+			"blinding factors consume the domain",
+		)
 	}
 	if trace == nil || len(trace.Permutations) == 0 ||
 		len(trace.Permutations) != len(trace.AdviceEvaluations) ||
@@ -129,12 +145,16 @@ func EvaluatePermutationArgument(
 		return PermutationArgument{}, permutationError("invalid proof count")
 	}
 	if len(trace.PermutationValues) != len(plan.columns) {
-		return PermutationArgument{}, permutationError("invalid common evaluation count")
+		return PermutationArgument{}, permutationError(
+			"invalid common evaluation count",
+		)
 	}
 
 	rotations := make([]int32, plan.blindingFactors+2)
 	for index := range rotations {
-		rotations[index] = int32(index - plan.blindingFactors - 1) // #nosec G115 -- validated above
+		rotations[index] = int32(
+			index - plan.blindingFactors - 1,
+		) // #nosec G115 -- validated above
 	}
 	lagrange := domain.EvaluateLagrange(trace.X, rotations)
 	lLast := lagrange[0]
@@ -150,7 +170,8 @@ func EvaluatePermutationArgument(
 	delta := permutationDelta()
 
 	result := PermutationArgument{
-		Constraints: make([][]blsfr.Element, len(trace.Permutations)),
+		Constraints:  make([][]blsfr.Element, len(trace.Permutations)),
+		ProofQueries: make([][]VerifierQuery, len(trace.Permutations)),
 	}
 	productCommitments := make([][]*Commitment, len(trace.Permutations))
 	for proofIndex, sets := range trace.Permutations {
@@ -163,7 +184,11 @@ func EvaluatePermutationArgument(
 			shouldHaveLast := setIndex+1 < len(sets)
 			if sets[setIndex].HasLastEvaluation != shouldHaveLast {
 				return PermutationArgument{}, permutationError(
-					fmt.Sprintf("proof %d set %d has invalid last evaluation", proofIndex, setIndex),
+					fmt.Sprintf(
+						"proof %d set %d has invalid last evaluation",
+						proofIndex,
+						setIndex,
+					),
 				)
 			}
 		}
@@ -186,9 +211,13 @@ func EvaluatePermutationArgument(
 		for setIndex := range sets {
 			commitment := NewCommitment(sets[setIndex].ProductCommitment)
 			productCommitments[proofIndex][setIndex] = commitment
-			result.Queries = append(
-				result.Queries,
-				NewVerifierQuery(trace.X, commitment, sets[setIndex].ProductEvaluation),
+			result.ProofQueries[proofIndex] = append(
+				result.ProofQueries[proofIndex],
+				NewVerifierQuery(
+					trace.X,
+					commitment,
+					sets[setIndex].ProductEvaluation,
+				),
 				NewVerifierQuery(
 					domain.Rotate(trace.X, 1),
 					commitment,
@@ -196,22 +225,32 @@ func EvaluatePermutationArgument(
 				),
 			)
 		}
-		xLast := domain.Rotate(trace.X, -int32(plan.blindingFactors+1)) // #nosec G115 -- validated above
+		xLast := domain.Rotate(
+			trace.X,
+			-int32(plan.blindingFactors+1),
+		) // #nosec G115 -- validated above
 		for setIndex := len(sets) - 2; setIndex >= 0; setIndex-- {
-			result.Queries = append(result.Queries, NewVerifierQuery(
-				xLast,
-				productCommitments[proofIndex][setIndex],
-				sets[setIndex].ProductLastEvaluation,
-			))
+			result.ProofQueries[proofIndex] = append(
+				result.ProofQueries[proofIndex],
+				NewVerifierQuery(
+					xLast,
+					productCommitments[proofIndex][setIndex],
+					sets[setIndex].ProductLastEvaluation,
+				),
+			)
 		}
+		result.Queries = append(
+			result.Queries,
+			result.ProofQueries[proofIndex]...)
 	}
 	for index := range plan.commitments {
-		result.Queries = append(result.Queries, NewVerifierQuery(
+		result.CommonQueries = append(result.CommonQueries, NewVerifierQuery(
 			trace.X,
 			NewCommitment(plan.commitments[index]),
 			trace.PermutationValues[index],
 		))
 	}
+	result.Queries = append(result.Queries, result.CommonQueries...)
 	return result, nil
 }
 
@@ -258,7 +297,10 @@ func evaluatePermutationConstraints(
 		var left, right blsfr.Element
 		left = set.ProductNextEvaluation
 		right = set.ProductEvaluation
-		currentDelta := powScalar(delta, uint64(start)) // #nosec G115 -- start is nonnegative
+		currentDelta := powScalar(
+			delta,
+			uint64(start),
+		) // #nosec G115 -- start is nonnegative
 		currentDelta.Mul(&currentDelta, &trace.Beta)
 		currentDelta.Mul(&currentDelta, &trace.X)
 		for columnIndex := start; columnIndex < end; columnIndex++ {
@@ -307,7 +349,9 @@ func permutationColumnValue(
 		return blsfr.Element{}, permutationError("unknown column kind")
 	}
 	if column.Evaluation >= len(values) {
-		return blsfr.Element{}, permutationError("column evaluation is out of range")
+		return blsfr.Element{}, permutationError(
+			"column evaluation is out of range",
+		)
 	}
 	return values[column.Evaluation], nil
 }
