@@ -14,9 +14,11 @@ import (
 
 var ErrInvalidProofTrace = errors.New("invalid ledger-8 proof trace")
 
-// InstanceQuery identifies an instance column in the proof trace.
+// InstanceQuery identifies an instance column and domain rotation in the proof
+// trace.
 type InstanceQuery struct {
-	Column int
+	Column   int
+	Rotation int32
 }
 
 // ProofShapeConfig describes the circuit-dependent counts needed to decode a
