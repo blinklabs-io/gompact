@@ -69,7 +69,6 @@ func TestBuildCircuitMetadataMatchesBaseHelper(t *testing.T) {
 
 func TestBuildCircuitMetadataRejectsUnsupportedFeatures(t *testing.T) {
 	tests := []Architecture{
-		{Poseidon: true},
 		{SHA256: true},
 		{SHA512: true},
 		{Keccak256: true},

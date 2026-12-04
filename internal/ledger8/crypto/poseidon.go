@@ -74,6 +74,12 @@ func poseidonSBox(value *blsfr.Element) {
 	value.Mul(&fourth, value)
 }
 
+// PoseidonMDSMatrix returns Midnight's BLS scalar-field MDS matrix. The
+// returned array is a copy and may be modified by the caller.
+func PoseidonMDSMatrix() [poseidonWidth][poseidonWidth]blsfr.Element {
+	return poseidonMDS
+}
+
 // FieldFromLittleEndian decodes a canonical little-endian BLS scalar.
 func FieldFromLittleEndian(data []byte) (blsfr.Element, error) {
 	if len(data) > blsfr.Bytes {

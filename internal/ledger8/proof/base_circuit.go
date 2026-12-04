@@ -57,6 +57,9 @@ func BuildCircuitMetadata(
 	if architecture.Jubjub {
 		adviceColumnCount = jubjubAdviceColumnCount
 	}
+	if architecture.Poseidon && adviceColumnCount < poseidonAdviceColumnCount {
+		adviceColumnCount = poseidonAdviceColumnCount
+	}
 	adviceColumns := make([]CircuitColumn, adviceColumnCount)
 	for index := range adviceColumns {
 		adviceColumns[index] = builder.AdviceColumn()
@@ -88,13 +91,20 @@ func BuildCircuitMetadata(
 			return CircuitMetadata{}, err
 		}
 	}
+	if architecture.Poseidon {
+		if err := configurePoseidon(
+			&builder,
+			adviceColumns,
+			fixedColumns,
+		); err != nil {
+			return CircuitMetadata{}, err
+		}
+	}
 	return builder.Metadata()
 }
 
 func unsupportedCircuitFeature(architecture Architecture) string {
 	switch {
-	case architecture.Poseidon:
-		return "Poseidon"
 	case architecture.SHA256:
 		return "SHA256"
 	case architecture.SHA512:
