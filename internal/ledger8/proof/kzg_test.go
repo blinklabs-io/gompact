@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"math/big"
 	"testing"
 
@@ -142,6 +143,79 @@ func TestMSMScaleAndAdd(t *testing.T) {
 	expected.ScalarMultiplication(&generator, six.BigInt(new(big.Int)))
 	if !result.Equal(&expected) {
 		t.Fatal("scaled MSM result does not match six times the generator")
+	}
+}
+
+func TestBatchCheck(t *testing.T) {
+	g1Tau := mustG1FromHex(t,
+		"b5b0ad63f4f9ff10cc0fac620048f8bc6386b85ba5526819"+
+			"a7f02cf1166e1699419c08b30a8e4e80f3d1110d32a32df5",
+	)
+	_, _, generator, _ := bls12381.Generators()
+	var one, two, three, five blsfr.Element
+	one.SetOne()
+	two.SetUint64(2)
+	three.SetUint64(3)
+	five.SetUint64(5)
+
+	first := DualMSM{}
+	first.Left.AppendTerm(one, generator)
+	first.Right.AppendTerm(one, g1Tau)
+	second := DualMSM{}
+	second.Left.AppendTerm(two, generator)
+	second.Right.AppendTerm(two, g1Tau)
+	params := Ledger8VerifierParams()
+	valid, err := BatchCheck(
+		[]DualMSM{first, second},
+		[]blsfr.Element{three, five},
+		&params,
+	)
+	if err != nil {
+		t.Fatalf("BatchCheck() error = %v", err)
+	}
+	if !valid {
+		t.Fatal("BatchCheck() rejected valid KZG accumulators")
+	}
+	if !first.Left.scalars[0].Equal(&one) {
+		t.Fatal("BatchCheck() mutated an input accumulator")
+	}
+
+	second.Right = MSM{}
+	second.Right.AppendTerm(two, generator)
+	valid, err = BatchCheck(
+		[]DualMSM{first, second},
+		[]blsfr.Element{three, five},
+		&params,
+	)
+	if err != nil {
+		t.Fatalf("BatchCheck() invalid batch error = %v", err)
+	}
+	if valid {
+		t.Fatal("BatchCheck() accepted an invalid KZG accumulator")
+	}
+}
+
+func TestBatchCheckRejectsInvalidInput(t *testing.T) {
+	params := Ledger8VerifierParams()
+	if _, err := BatchCheck(nil, nil, &params); !errors.Is(
+		err,
+		ErrInvalidProofBatch,
+	) {
+		t.Fatalf("BatchCheck() empty error = %v", err)
+	}
+	if _, err := BatchCheck(
+		[]DualMSM{{}},
+		nil,
+		&params,
+	); !errors.Is(err, ErrInvalidProofBatch) {
+		t.Fatalf("BatchCheck() mismatched error = %v", err)
+	}
+	if _, err := BatchCheck(
+		[]DualMSM{{}},
+		[]blsfr.Element{{}},
+		nil,
+	); !errors.Is(err, ErrInvalidProofBatch) {
+		t.Fatalf("BatchCheck() nil params error = %v", err)
 	}
 }
 

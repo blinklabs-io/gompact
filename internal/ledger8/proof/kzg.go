@@ -15,6 +15,8 @@ import (
 	blsfr "github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
 )
 
+var ErrInvalidProofBatch = errors.New("invalid proof batch")
+
 const (
 	// Ledger8ParamsSHA256 identifies the public parameters embedded by the
 	// ledger-8 transient-crypto crate as bls_midnight_2p14.
@@ -134,6 +136,13 @@ func (m *MSM) evaluate() (bls12381.G1Affine, error) {
 	return result, nil
 }
 
+func (m *MSM) clone() MSM {
+	return MSM{
+		scalars: append([]blsfr.Element(nil), m.scalars...),
+		bases:   append([]bls12381.G1Affine(nil), m.bases...),
+	}
+}
+
 // DualMSM is the two-channel accumulator produced by the KZG multi-opening
 // verifier.
 type DualMSM struct {
@@ -155,6 +164,12 @@ func (m *DualMSM) Add(other *DualMSM) {
 
 // Check performs the final KZG pairing equation.
 func (m *DualMSM) Check(params *VerifierParams) (bool, error) {
+	if params == nil {
+		return false, fmt.Errorf(
+			"%w: nil verifier parameters",
+			ErrInvalidProofBatch,
+		)
+	}
 	left, err := m.Left.evaluate()
 	if err != nil {
 		return false, err
@@ -174,6 +189,39 @@ func (m *DualMSM) Check(params *VerifierParams) (bool, error) {
 		return false, fmt.Errorf("check KZG pairing: %w", err)
 	}
 	return valid, nil
+}
+
+// BatchCheck combines prepared proof accumulators using the ledger-8 batch
+// challenge and performs one final pairing check. Each summary is the next
+// challenge squeezed from its fully consumed proof transcript.
+func BatchCheck(
+	accumulators []DualMSM,
+	summaries []blsfr.Element,
+	params *VerifierParams,
+) (bool, error) {
+	if len(accumulators) == 0 || len(accumulators) != len(summaries) {
+		return false, fmt.Errorf(
+			"%w: %d accumulators and %d summaries",
+			ErrInvalidProofBatch,
+			len(accumulators),
+			len(summaries),
+		)
+	}
+
+	batchTranscript := NewTranscript(nil)
+	for index := range summaries {
+		batchTranscript.CommonScalar(&summaries[index])
+	}
+	challenge := batchTranscript.SqueezeChallenge()
+	combined := DualMSM{
+		Left:  accumulators[0].Left.clone(),
+		Right: accumulators[0].Right.clone(),
+	}
+	for index := 1; index < len(accumulators); index++ {
+		combined.Scale(&challenge)
+		combined.Add(&accumulators[index])
+	}
+	return combined.Check(params)
 }
 
 func readRawG2(reader io.Reader) (bls12381.G2Affine, error) {
