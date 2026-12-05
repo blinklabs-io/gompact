@@ -38,6 +38,57 @@ func PoseidonHash2(left, right blsfr.Element) blsfr.Element {
 	return state[0]
 }
 
+// PoseidonSponge implements Midnight's unbounded Poseidon sponge. Its zero
+// value is ready for use.
+type PoseidonSponge struct {
+	state           [poseidonWidth]blsfr.Element
+	queue           []blsfr.Element
+	squeezePosition int
+	initialized     bool
+}
+
+func (sponge *PoseidonSponge) initialize() {
+	if sponge.initialized {
+		return
+	}
+	sponge.state[poseidonWidth-1] = fieldElement(0, 1, 0, 0)
+	sponge.initialized = true
+}
+
+// Absorb queues field elements for the next squeeze.
+func (sponge *PoseidonSponge) Absorb(inputs ...blsfr.Element) {
+	sponge.initialize()
+	sponge.queue = append(sponge.queue, inputs...)
+	sponge.squeezePosition = 0
+}
+
+// Squeeze returns the next sponge output.
+func (sponge *PoseidonSponge) Squeeze() blsfr.Element {
+	sponge.initialize()
+	if sponge.squeezePosition > 0 {
+		result := sponge.state[sponge.squeezePosition%(poseidonWidth-1)]
+		sponge.squeezePosition = (sponge.squeezePosition + 1) %
+			(poseidonWidth - 1)
+		return result
+	}
+
+	padding := blsfr.NewElement(uint64(len(sponge.queue)))
+	sponge.queue = append(sponge.queue, padding)
+	for offset := 0; offset < len(sponge.queue); offset += poseidonWidth - 1 {
+		end := min(offset+poseidonWidth-1, len(sponge.queue))
+		for index := offset; index < end; index++ {
+			sponge.state[index-offset].Add(
+				&sponge.state[index-offset],
+				&sponge.queue[index],
+			)
+		}
+		poseidonPermutation(&sponge.state)
+	}
+	sponge.queue = sponge.queue[:0]
+	sponge.squeezePosition = 1
+	return sponge.state[0]
+}
+
 func poseidonPermutation(state *[poseidonWidth]blsfr.Element) {
 	for i := range state {
 		state[i].Add(&state[i], &poseidonRoundConstants[0][i])
