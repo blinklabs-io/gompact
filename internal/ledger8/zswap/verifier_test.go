@@ -20,6 +20,11 @@ func TestNewVerifierRustKeys(t *testing.T) {
 		digest  string
 	}{
 		{
+			name:    "sign",
+			encoded: signVerifierKeyBase64,
+			digest:  "e39a727caa0de167e6dd6122a9e3b758fecf48f9093ab77c0309648de8ce07e1",
+		},
+		{
 			name:    "spend",
 			encoded: spendVerifierKeyBase64,
 			digest:  "544554effd7ae9fb9063be52a9ec2a986756301071fcd97bb4598fb45a335658",
@@ -60,6 +65,13 @@ func TestVerifierRejectsMalformedProofs(t *testing.T) {
 	verifier, err := NewVerifier()
 	if err != nil {
 		t.Fatalf("NewVerifier(): %v", err)
+	}
+	claim := AuthorizedClaim{Proof: []byte{1}}
+	if err := verifier.VerifyAuthorizedClaim(claim); !errors.Is(
+		err,
+		ErrInvalidProof,
+	) {
+		t.Fatalf("VerifyAuthorizedClaim() error = %v", err)
 	}
 	input := Input{Proof: []byte{1}}
 	if err := verifier.VerifyInput(input, 0); !errors.Is(err, ErrInvalidProof) {

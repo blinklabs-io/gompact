@@ -15,6 +15,9 @@ import (
 )
 
 const (
+	// AuthorizedClaimStatementFieldCount is the fixed ledger-8 sign statement
+	// size.
+	AuthorizedClaimStatementFieldCount = 13
 	// InputStatementFieldCount is the fixed ledger-8 spend statement size.
 	InputStatementFieldCount = 68
 	// OutputStatementFieldCount is the fixed ledger-8 output statement size.
@@ -23,6 +26,18 @@ const (
 )
 
 var ErrInvalidStatement = errors.New("invalid ledger-8 Zswap proof statement")
+
+// Statement returns the public proof statement for this authorized claim.
+func (claim AuthorizedClaim) Statement() ([]blsfr.Element, error) {
+	coinFields := claim.Coin.FieldElements()
+	preimage := make([]blsfr.Element, 1, 1+len(coinFields))
+	preimage = append(preimage, coinFields[:]...)
+
+	builder := newStatementBuilder(AuthorizedClaimStatementFieldCount)
+	builder.field(ledgercrypto.PoseidonHash(preimage...))
+	builder.writeRecipient(claim.Recipient)
+	return builder.finish(AuthorizedClaimStatementFieldCount)
+}
 
 // Statement returns the public proof statement for this spend in segment.
 func (input Input) Statement(segment uint16) ([]blsfr.Element, error) {
@@ -185,6 +200,12 @@ func (builder *statementBuilder) writeContract(
 	}
 	builder.pushCell(false, fab.Uint8Value(3))
 	builder.pushCell(true, address.ToFAB())
+	builder.insert(false, 1)
+}
+
+func (builder *statementBuilder) writeRecipient(recipient coin.PublicKey) {
+	builder.pushCell(false, fab.Uint8Value(4))
+	builder.pushCell(true, recipient.ToFAB())
 	builder.insert(false, 1)
 }
 

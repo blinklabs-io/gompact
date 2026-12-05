@@ -40,6 +40,66 @@ func TestInputStatementRustVector(t *testing.T) {
 	}
 }
 
+func TestAuthorizedClaimStatement(t *testing.T) {
+	var nonce coin.Nonce
+	var tokenType coin.ShieldedTokenType
+	var recipient coin.PublicKey
+	for index := range nonce {
+		nonce[index] = byte(index)
+		tokenType[index] = byte(index + 32)
+		recipient[index] = byte(index + 64)
+	}
+	claim := AuthorizedClaim{
+		Coin: coin.Info{
+			Nonce: nonce,
+			Type:  tokenType,
+			Value: coin.Amount{Low: 7, High: 11},
+		},
+		Recipient: recipient,
+	}
+	statement, err := claim.Statement()
+	if err != nil {
+		t.Fatalf("Statement(): %v", err)
+	}
+	if len(statement) != AuthorizedClaimStatementFieldCount {
+		t.Fatalf("Statement() has %d fields", len(statement))
+	}
+	coinFields := claim.Coin.FieldElements()
+	preimage := make([]blsfr.Element, 1, 1+len(coinFields))
+	preimage = append(preimage, coinFields[:]...)
+	if statement[0] != ledgercrypto.PoseidonHash(preimage...) {
+		t.Fatal("Statement() has an invalid coin commitment")
+	}
+	wantOpcodes := map[int]uint64{
+		1:  0x10,
+		2:  1,
+		3:  1,
+		4:  1,
+		5:  4,
+		6:  0x11,
+		7:  1,
+		8:  1,
+		9:  32,
+		12: 0x91,
+	}
+	for index, want := range wantOpcodes {
+		if statement[index] != blsfr.NewElement(want) {
+			t.Fatalf("Statement() field %d is not %d", index, want)
+		}
+	}
+	high, err := ledgercrypto.FieldFromLittleEndian(recipient[31:])
+	if err != nil {
+		t.Fatalf("recipient high field: %v", err)
+	}
+	low, err := ledgercrypto.FieldFromLittleEndian(recipient[:31])
+	if err != nil {
+		t.Fatalf("recipient low field: %v", err)
+	}
+	if statement[10] != high || statement[11] != low {
+		t.Fatal("Statement() has an invalid recipient encoding")
+	}
+}
+
 func TestOutputStatementRustVector(t *testing.T) {
 	var commitment coin.Commitment
 	for index := range commitment {

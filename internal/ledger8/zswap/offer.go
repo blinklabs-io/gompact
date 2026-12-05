@@ -8,6 +8,13 @@ import (
 	ledgercrypto "github.com/blinklabs-io/gompact/internal/ledger8/crypto"
 )
 
+// AuthorizedClaim binds shielded coin information to a recipient public key.
+type AuthorizedClaim struct {
+	Coin      coin.Info
+	Recipient coin.PublicKey
+	Proof     []byte
+}
+
 // Input spends one shielded coin against a historical commitment-tree root.
 type Input struct {
 	Nullifier       coin.Nullifier

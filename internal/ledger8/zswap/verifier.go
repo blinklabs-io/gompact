@@ -23,9 +23,10 @@ var (
 	builtInVerifier = sync.OnceValues(loadBuiltInVerifier)
 )
 
-// Verifier checks ledger-8 Zswap spend and output proofs against the canonical
-// verifier keys.
+// Verifier checks ledger-8 Zswap sign, spend, and output proofs against the
+// canonical verifier keys.
 type Verifier struct {
+	sign   proof.Verifier
 	spend  proof.Verifier
 	output proof.Verifier
 }
@@ -33,6 +34,15 @@ type Verifier struct {
 // NewVerifier returns the cached ledger-8 Zswap verifier.
 func NewVerifier() (Verifier, error) {
 	return builtInVerifier()
+}
+
+// VerifyAuthorizedClaim checks claim's recipient-authorization proof.
+func (verifier Verifier) VerifyAuthorizedClaim(claim AuthorizedClaim) error {
+	statement, err := claim.Statement()
+	if err != nil {
+		return fmt.Errorf("%w: build sign statement: %w", ErrInvalidProof, err)
+	}
+	return verifyZswapProof(verifier.sign, statement, claim.Proof)
 }
 
 // VerifyInput checks input's spend proof for segment.
@@ -100,6 +110,10 @@ func (verifier Verifier) VerifyOffer(
 }
 
 func loadBuiltInVerifier() (Verifier, error) {
+	sign, err := loadVerifierKey("sign", signVerifierKeyBase64)
+	if err != nil {
+		return Verifier{}, err
+	}
 	spend, err := loadVerifierKey("spend", spendVerifierKeyBase64)
 	if err != nil {
 		return Verifier{}, err
@@ -108,7 +122,7 @@ func loadBuiltInVerifier() (Verifier, error) {
 	if err != nil {
 		return Verifier{}, err
 	}
-	return Verifier{spend: spend, output: output}, nil
+	return Verifier{sign: sign, spend: spend, output: output}, nil
 }
 
 func loadVerifierKey(name string, encoded string) (proof.Verifier, error) {
