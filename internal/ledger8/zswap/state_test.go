@@ -1,0 +1,220 @@
+// Copyright 2026 Blink Labs Software
+// SPDX-License-Identifier: Apache-2.0
+
+package zswap
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/blinklabs-io/gompact/internal/ledger8/coin"
+	ledgercrypto "github.com/blinklabs-io/gompact/internal/ledger8/crypto"
+	blsfr "github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
+)
+
+func TestStateAppliesOfferRustRoot(t *testing.T) {
+	state := NewState()
+	blankRoot := state.TreeRoot()
+	if err := state.PostBlockUpdate(100); err != nil {
+		t.Fatalf("PostBlockUpdate(): %v", err)
+	}
+	nullifier0 := testNullifier(64)
+	nullifier1 := testNullifier(96)
+	commitment0 := testCommitment(0)
+	commitment1 := testCommitment(32)
+	indices, err := state.ApplyOffer(Offer{
+		Inputs: []Input{{
+			Nullifier:      nullifier0,
+			MerkleTreeRoot: blankRoot,
+		}},
+		Outputs: []Output{{CoinCommitment: commitment0}},
+		Transients: []Transient{{
+			Nullifier:      nullifier1,
+			CoinCommitment: commitment1,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("ApplyOffer(): %v", err)
+	}
+	if indices[commitment0] != 0 || indices[commitment1] != 1 ||
+		state.FirstFree() != 2 {
+		t.Fatalf("indices = %v, first free = %d", indices, state.FirstFree())
+	}
+	if !state.HasNullifier(nullifier0) || !state.HasNullifier(nullifier1) {
+		t.Fatalf("applied nullifiers are missing")
+	}
+	if index, ok := state.CommitmentIndex(commitment0); !ok || index != 0 {
+		t.Fatalf("commitment 0 index = %d, %t", index, ok)
+	}
+	if index, ok := state.CommitmentIndex(commitment1); !ok || index != 1 {
+		t.Fatalf("commitment 1 index = %d, %t", index, ok)
+	}
+	if got := fieldHex(state.TreeRoot().Field()); got !=
+		"3e05b6ae123dcdd2a245381b3aaa0e85d2974307f5c4f2e2e1c2670c30963567" {
+		t.Fatalf("tree root = %s", got)
+	}
+	if state.KnowsRoot(state.TreeRoot()) {
+		t.Fatalf("unfinalized root was added to history")
+	}
+	if !state.KnowsRoot(blankRoot) {
+		t.Fatalf("historical blank root was removed early")
+	}
+}
+
+func TestStateRejectsOfferAtomically(t *testing.T) {
+	state := NewState()
+	if err := state.PostBlockUpdate(0); err != nil {
+		t.Fatalf("PostBlockUpdate(): %v", err)
+	}
+	root := state.TreeRoot()
+	nullifier := testNullifier(1)
+	commitment := testCommitment(2)
+	testCases := []struct {
+		name  string
+		offer Offer
+		want  error
+	}{
+		{
+			name: "unknown root",
+			offer: Offer{Inputs: []Input{{
+				Nullifier:      nullifier,
+				MerkleTreeRoot: ledgercrypto.MerkleTreeDigestFromField(blsField(1)),
+			}}},
+			want: ErrUnknownMerkleRoot,
+		},
+		{
+			name: "duplicate nullifier",
+			offer: Offer{Inputs: []Input{
+				{Nullifier: nullifier, MerkleTreeRoot: root},
+				{Nullifier: nullifier, MerkleTreeRoot: root},
+			}},
+			want: ErrNullifierAlreadyPresent,
+		},
+		{
+			name: "duplicate commitment",
+			offer: Offer{
+				Outputs: []Output{{CoinCommitment: commitment}},
+				Transients: []Transient{{
+					Nullifier:      nullifier,
+					CoinCommitment: commitment,
+				}},
+			},
+			want: ErrCommitmentAlreadyPresent,
+		},
+	}
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			beforeRoot := state.TreeRoot()
+			beforeIndex := state.FirstFree()
+			if _, err := state.ApplyOffer(test.offer); !errors.Is(err, test.want) {
+				t.Fatalf("ApplyOffer() error = %v, want %v", err, test.want)
+			}
+			if !state.TreeRoot().Equal(beforeRoot) || state.FirstFree() != beforeIndex ||
+				state.HasNullifier(nullifier) {
+				t.Fatalf("failed offer mutated state")
+			}
+			if _, ok := state.CommitmentIndex(commitment); ok {
+				t.Fatalf("failed offer inserted commitment")
+			}
+		})
+	}
+
+	if _, err := state.ApplyOffer(Offer{
+		Inputs:  []Input{{Nullifier: nullifier, MerkleTreeRoot: root}},
+		Outputs: []Output{{CoinCommitment: commitment}},
+	}); err != nil {
+		t.Fatalf("valid ApplyOffer(): %v", err)
+	}
+	if _, err := state.ApplyOffer(Offer{
+		Inputs: []Input{{Nullifier: nullifier, MerkleTreeRoot: root}},
+	}); !errors.Is(err, ErrNullifierAlreadyPresent) {
+		t.Fatalf("repeated nullifier error = %v", err)
+	}
+	if _, err := state.ApplyOffer(Offer{
+		Outputs: []Output{{CoinCommitment: commitment}},
+	}); !errors.Is(err, ErrCommitmentAlreadyPresent) {
+		t.Fatalf("repeated commitment error = %v", err)
+	}
+}
+
+func TestStateHistoricalRootWindow(t *testing.T) {
+	state := NewState()
+	blankRoot := state.TreeRoot()
+	if err := state.PostBlockUpdate(0); err != nil {
+		t.Fatalf("PostBlockUpdate(0): %v", err)
+	}
+	if _, err := state.ApplyOffer(Offer{
+		Outputs: []Output{{CoinCommitment: testCommitment(1)}},
+	}); err != nil {
+		t.Fatalf("ApplyOffer(): %v", err)
+	}
+	currentRoot := state.TreeRoot()
+	if err := state.PostBlockUpdate(RootRetentionSeconds); err != nil {
+		t.Fatalf("PostBlockUpdate(retention): %v", err)
+	}
+	if !state.KnowsRoot(blankRoot) || !state.KnowsRoot(currentRoot) {
+		t.Fatalf("root exactly one hour old was pruned")
+	}
+	if err := state.PostBlockUpdate(RootRetentionSeconds + 1); err != nil {
+		t.Fatalf("PostBlockUpdate(retention+1): %v", err)
+	}
+	if state.KnowsRoot(blankRoot) || !state.KnowsRoot(currentRoot) {
+		t.Fatalf("historical root window was not pruned correctly")
+	}
+
+	replacement := NewState()
+	replacedRoot := replacement.TreeRoot()
+	if err := replacement.PostBlockUpdate(10); err != nil {
+		t.Fatalf("replacement PostBlockUpdate(): %v", err)
+	}
+	if _, err := replacement.ApplyOffer(Offer{
+		Outputs: []Output{{CoinCommitment: testCommitment(2)}},
+	}); err != nil {
+		t.Fatalf("replacement ApplyOffer(): %v", err)
+	}
+	if err := replacement.PostBlockUpdate(10); err != nil {
+		t.Fatalf("replacement second PostBlockUpdate(): %v", err)
+	}
+	if replacement.KnowsRoot(replacedRoot) ||
+		!replacement.KnowsRoot(replacement.TreeRoot()) {
+		t.Fatalf("same-timestamp root was not replaced")
+	}
+}
+
+func TestStateRejectsInvalidAndFullState(t *testing.T) {
+	var zero State
+	if _, err := zero.ApplyOffer(Offer{}); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("zero State ApplyOffer() error = %v", err)
+	}
+	if err := zero.PostBlockUpdate(0); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("zero State PostBlockUpdate() error = %v", err)
+	}
+
+	state := NewState()
+	state.firstFree = uint64(1) << TreeHeight
+	if _, err := state.ApplyOffer(Offer{
+		Outputs: []Output{{CoinCommitment: testCommitment(0)}},
+	}); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("full State ApplyOffer() error = %v", err)
+	}
+}
+
+func testNullifier(start byte) coin.Nullifier {
+	var result coin.Nullifier
+	for index := range result {
+		result[index] = start + byte(index)
+	}
+	return result
+}
+
+func testCommitment(start byte) coin.Commitment {
+	var result coin.Commitment
+	for index := range result {
+		result[index] = start + byte(index)
+	}
+	return result
+}
+
+func blsField(value uint64) blsfr.Element {
+	return blsfr.NewElement(value)
+}

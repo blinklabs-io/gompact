@@ -1,0 +1,270 @@
+// Copyright 2026 Blink Labs Software
+// SPDX-License-Identifier: Apache-2.0
+
+package zswap
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/blinklabs-io/gompact/internal/ledger8/coin"
+	ledgercrypto "github.com/blinklabs-io/gompact/internal/ledger8/crypto"
+)
+
+const (
+	TreeHeight           = 32
+	RootRetentionSeconds = 3600
+)
+
+var (
+	ErrInvalidState             = errors.New("invalid ledger-8 Zswap state")
+	ErrUnknownMerkleRoot        = errors.New("unknown ledger-8 Zswap Merkle root")
+	ErrNullifierAlreadyPresent  = errors.New("ledger-8 Zswap nullifier already present")
+	ErrCommitmentAlreadyPresent = errors.New("ledger-8 Zswap commitment already present")
+)
+
+// State tracks the global Ledger-8 shielded commitment tree and spend set.
+// It is mutated by ApplyOffer and PostBlockUpdate and is not safe for
+// concurrent use.
+type State struct {
+	initialized     bool
+	tree            ledgercrypto.MerkleTree
+	firstFree       uint64
+	commitments     map[coin.Commitment]uint64
+	nullifiers      map[coin.Nullifier]struct{}
+	rootsByTime     map[uint64]ledgercrypto.MerkleTreeDigest
+	historicalRoots map[ledgercrypto.MerkleTreeDigest]uint64
+}
+
+// NewState returns an empty global Zswap state.
+func NewState() State {
+	tree, err := ledgercrypto.NewMerkleTree(TreeHeight)
+	if err != nil {
+		panic("static Zswap tree height must be valid")
+	}
+	return State{
+		initialized:     true,
+		tree:            tree,
+		commitments:     make(map[coin.Commitment]uint64),
+		nullifiers:      make(map[coin.Nullifier]struct{}),
+		rootsByTime:     make(map[uint64]ledgercrypto.MerkleTreeDigest),
+		historicalRoots: make(map[ledgercrypto.MerkleTreeDigest]uint64),
+	}
+}
+
+// TreeRoot returns the current commitment-tree root.
+func (state *State) TreeRoot() ledgercrypto.MerkleTreeDigest {
+	if state == nil {
+		return ledgercrypto.MerkleTreeDigest{}
+	}
+	return state.tree.Root()
+}
+
+// FirstFree returns the next commitment-tree index.
+func (state *State) FirstFree() uint64 {
+	if state == nil {
+		return 0
+	}
+	return state.firstFree
+}
+
+// HasNullifier reports whether nullifier has already been spent.
+func (state *State) HasNullifier(nullifier coin.Nullifier) bool {
+	if state == nil {
+		return false
+	}
+	_, ok := state.nullifiers[nullifier]
+	return ok
+}
+
+// CommitmentIndex returns the tree index assigned to commitment.
+func (state *State) CommitmentIndex(
+	commitment coin.Commitment,
+) (uint64, bool) {
+	if state == nil {
+		return 0, false
+	}
+	index, ok := state.commitments[commitment]
+	return index, ok
+}
+
+// KnowsRoot reports whether root is inside the retained historical window.
+func (state *State) KnowsRoot(root ledgercrypto.MerkleTreeDigest) bool {
+	if state == nil {
+		return false
+	}
+	return state.historicalRoots[root] != 0
+}
+
+// ApplyOffer atomically checks and applies an offer. The returned map contains
+// each new commitment's assigned tree index.
+func (state *State) ApplyOffer(
+	offer Offer,
+) (map[coin.Commitment]uint64, error) {
+	if err := state.validate(); err != nil {
+		return nil, err
+	}
+	pendingNullifiers := make(
+		map[coin.Nullifier]struct{},
+		len(offer.Inputs)+len(offer.Transients),
+	)
+	for _, input := range offer.Inputs {
+		if !state.KnowsRoot(input.MerkleTreeRoot) {
+			return nil, ErrUnknownMerkleRoot
+		}
+		if err := state.checkNullifier(
+			input.Nullifier,
+			pendingNullifiers,
+		); err != nil {
+			return nil, err
+		}
+		pendingNullifiers[input.Nullifier] = struct{}{}
+	}
+
+	pendingCommitments := make(
+		map[coin.Commitment]struct{},
+		len(offer.Outputs)+len(offer.Transients),
+	)
+	for _, output := range offer.Outputs {
+		if err := state.checkCommitment(
+			output.CoinCommitment,
+			pendingCommitments,
+		); err != nil {
+			return nil, err
+		}
+		pendingCommitments[output.CoinCommitment] = struct{}{}
+	}
+	for _, transient := range offer.Transients {
+		if err := state.checkNullifier(
+			transient.Nullifier,
+			pendingNullifiers,
+		); err != nil {
+			return nil, err
+		}
+		pendingNullifiers[transient.Nullifier] = struct{}{}
+		if err := state.checkCommitment(
+			transient.CoinCommitment,
+			pendingCommitments,
+		); err != nil {
+			return nil, err
+		}
+		pendingCommitments[transient.CoinCommitment] = struct{}{}
+	}
+
+	newCount := uint64( // #nosec G115 -- slice lengths fit uint64
+		len(offer.Outputs) + len(offer.Transients),
+	)
+	const capacity = uint64(1) << TreeHeight
+	if state.firstFree > capacity || newCount > capacity-state.firstFree {
+		return nil, fmt.Errorf("%w: commitment tree is full", ErrInvalidState)
+	}
+
+	newTree := state.tree
+	nextIndex := state.firstFree
+	indices := make(
+		map[coin.Commitment]uint64,
+		len(offer.Outputs)+len(offer.Transients),
+	)
+	for _, output := range offer.Outputs {
+		var err error
+		newTree, err = newTree.UpdateHash(
+			nextIndex,
+			[coin.IdentifierSize]byte(output.CoinCommitment),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidState, err)
+		}
+		indices[output.CoinCommitment] = nextIndex
+		nextIndex++
+	}
+	for _, transient := range offer.Transients {
+		var err error
+		newTree, err = newTree.UpdateHash(
+			nextIndex,
+			[coin.IdentifierSize]byte(transient.CoinCommitment),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidState, err)
+		}
+		indices[transient.CoinCommitment] = nextIndex
+		nextIndex++
+	}
+
+	for nullifier := range pendingNullifiers {
+		state.nullifiers[nullifier] = struct{}{}
+	}
+	for commitment, index := range indices {
+		state.commitments[commitment] = index
+	}
+	state.tree = newTree
+	state.firstFree = nextIndex
+	return indices, nil
+}
+
+// PostBlockUpdate records the current root at timestamp and removes roots
+// older than one hour. A root exactly one hour old remains valid.
+func (state *State) PostBlockUpdate(timestamp uint64) error {
+	if err := state.validate(); err != nil {
+		return err
+	}
+	if previous, ok := state.rootsByTime[timestamp]; ok {
+		state.removeHistoricalRoot(previous)
+	}
+	root := state.tree.Root()
+	state.rootsByTime[timestamp] = root
+	state.historicalRoots[root]++
+	cutoff := timestamp - min(timestamp, RootRetentionSeconds)
+	for recordedAt, recordedRoot := range state.rootsByTime {
+		if recordedAt < cutoff {
+			delete(state.rootsByTime, recordedAt)
+			state.removeHistoricalRoot(recordedRoot)
+		}
+	}
+	return nil
+}
+
+func (state *State) validate() error {
+	if state == nil || !state.initialized || state.commitments == nil ||
+		state.nullifiers == nil || state.rootsByTime == nil ||
+		state.historicalRoots == nil {
+		return ErrInvalidState
+	}
+	return nil
+}
+
+func (state *State) checkNullifier(
+	nullifier coin.Nullifier,
+	pending map[coin.Nullifier]struct{},
+) error {
+	if _, ok := state.nullifiers[nullifier]; ok {
+		return ErrNullifierAlreadyPresent
+	}
+	if _, ok := pending[nullifier]; ok {
+		return ErrNullifierAlreadyPresent
+	}
+	return nil
+}
+
+func (state *State) checkCommitment(
+	commitment coin.Commitment,
+	pending map[coin.Commitment]struct{},
+) error {
+	if _, ok := state.commitments[commitment]; ok {
+		return ErrCommitmentAlreadyPresent
+	}
+	if _, ok := pending[commitment]; ok {
+		return ErrCommitmentAlreadyPresent
+	}
+	return nil
+}
+
+func (state *State) removeHistoricalRoot(
+	root ledgercrypto.MerkleTreeDigest,
+) {
+	count := state.historicalRoots[root]
+	if count <= 1 {
+		delete(state.historicalRoots, root)
+		return
+	}
+	state.historicalRoots[root] = count - 1
+}
