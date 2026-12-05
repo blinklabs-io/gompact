@@ -63,6 +63,9 @@ func BuildCircuitMetadata(
 	if architecture.SHA256 && adviceColumnCount < sha256AdviceColumnCount {
 		adviceColumnCount = sha256AdviceColumnCount
 	}
+	if architecture.SHA512 && adviceColumnCount < sha512AdviceColumnCount {
+		adviceColumnCount = sha512AdviceColumnCount
+	}
 	adviceColumns := make([]CircuitColumn, adviceColumnCount)
 	for index := range adviceColumns {
 		adviceColumns[index] = builder.AdviceColumn()
@@ -103,6 +106,15 @@ func BuildCircuitMetadata(
 			return CircuitMetadata{}, err
 		}
 	}
+	if architecture.SHA512 {
+		if err := configureSHA512(
+			&builder,
+			adviceColumns,
+			fixedColumns,
+		); err != nil {
+			return CircuitMetadata{}, err
+		}
+	}
 	if architecture.Poseidon {
 		if err := configurePoseidon(
 			&builder,
@@ -117,8 +129,6 @@ func BuildCircuitMetadata(
 
 func unsupportedCircuitFeature(architecture Architecture) string {
 	switch {
-	case architecture.SHA512:
-		return "SHA512"
 	case architecture.Keccak256:
 		return "Keccak256"
 	case architecture.SHA3_256:
