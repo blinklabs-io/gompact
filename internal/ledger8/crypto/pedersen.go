@@ -111,22 +111,6 @@ func newPureGeneratorPedersen(
 	}
 }
 
-func randomJubjubScalar(random io.Reader) (JubjubScalar, error) {
-	if random == nil {
-		return JubjubScalar{}, errors.New("nil entropy source")
-	}
-	for {
-		var encoded [JubjubEncodingSize]byte
-		if _, err := io.ReadFull(random, encoded[:]); err != nil {
-			return JubjubScalar{}, err
-		}
-		result, err := ParseJubjubScalar(encoded[:])
-		if err == nil && result != (JubjubScalar{}) {
-			return result, nil
-		}
-	}
-}
-
 // ParsePureGeneratorPedersen decodes a binding proof.
 func ParsePureGeneratorPedersen(data []byte) (PureGeneratorPedersen, error) {
 	reader := ledgerserialize.NewReader(data)

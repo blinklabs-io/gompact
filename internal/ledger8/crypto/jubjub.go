@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 
 	blsfr "github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
@@ -255,6 +256,22 @@ func littleEndianBigInt(value []byte) *big.Int {
 		encoded[index] = value[len(value)-1-index]
 	}
 	return new(big.Int).SetBytes(encoded)
+}
+
+func randomJubjubScalar(random io.Reader) (JubjubScalar, error) {
+	if random == nil {
+		return JubjubScalar{}, errors.New("nil entropy source")
+	}
+	for {
+		var encoded [JubjubEncodingSize]byte
+		if _, err := io.ReadFull(random, encoded[:]); err != nil {
+			return JubjubScalar{}, err
+		}
+		result, err := ParseJubjubScalar(encoded[:])
+		if err == nil && result != (JubjubScalar{}) {
+			return result, nil
+		}
+	}
 }
 
 func (value JubjubScalar) bigInt() *big.Int {
