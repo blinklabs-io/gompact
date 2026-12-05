@@ -117,3 +117,13 @@ func DegradePersistentHash(hash [32]byte) blsfr.Element {
 	}
 	return result
 }
+
+// UpgradeTransientHash maps a transient field hash into Midnight's 32-byte
+// persistent representation. Ledger 8 stores the low 31 little-endian bytes
+// and leaves the final byte zero.
+func UpgradeTransientHash(value blsfr.Element) [32]byte {
+	encoded := FieldLittleEndian(value)
+	var result [32]byte
+	copy(result[:31], encoded[:min(len(encoded), 31)])
+	return result
+}

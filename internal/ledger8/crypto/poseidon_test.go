@@ -17,3 +17,24 @@ func TestPoseidonHash2Vector(t *testing.T) {
 		t.Fatalf("PoseidonHash2(0, 0) = %s, want %s", got, want)
 	}
 }
+
+func TestUpgradeTransientHash(t *testing.T) {
+	encoded := [32]byte{
+		0xff, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff,
+		0xfe, 0x5b, 0xfe, 0xff, 0x02, 0xa4, 0xbd, 0x53,
+		0x05, 0xd8, 0xa1, 0x09, 0x08, 0xd8, 0x39, 0x33,
+		0x48, 0x7d, 0x9d, 0x29, 0x53, 0xa7, 0xed, 0x72,
+	}
+	value, err := FieldFromLittleEndian(encoded[:])
+	if err != nil {
+		t.Fatalf("FieldFromLittleEndian() error = %v", err)
+	}
+	want := encoded
+	want[31] = 0
+	if got := UpgradeTransientHash(value); got != want {
+		t.Fatalf("UpgradeTransientHash() = %x, want %x", got, want)
+	}
+	if got := UpgradeTransientHash(blsfr.Element{}); got != ([32]byte{}) {
+		t.Fatalf("zero UpgradeTransientHash() = %x", got)
+	}
+}

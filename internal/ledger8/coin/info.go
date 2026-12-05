@@ -110,6 +110,34 @@ func (value Info) Nullifier(sender SenderEvidence) Nullifier {
 	return result
 }
 
+// EvolveFrom deterministically derives new coin information from value. The
+// domain must be a canonical little-endian BLS scalar encoding.
+func (value Info) EvolveFrom(
+	domain []byte,
+	amount Amount,
+	tokenType ShieldedTokenType,
+) (Info, error) {
+	domainField, err := ledgercrypto.FieldFromLittleEndian(domain)
+	if err != nil {
+		return Info{}, fmt.Errorf(
+			"%w: invalid evolution domain: %w",
+			ErrInvalidInfo,
+			err,
+		)
+	}
+	nonceField := ledgercrypto.DegradePersistentHash(
+		[IdentifierSize]byte(value.Nonce),
+	)
+	nonce := ledgercrypto.UpgradeTransientHash(
+		ledgercrypto.PoseidonHash2(domainField, nonceField),
+	)
+	return Info{
+		Nonce: Nonce(nonce),
+		Type:  tokenType,
+		Value: amount,
+	}, nil
+}
+
 // Qualify records value's Merkle-tree index.
 func (value Info) Qualify(index uint64) QualifiedInfo {
 	return QualifiedInfo{Info: value, MerkleTreeIndex: index}

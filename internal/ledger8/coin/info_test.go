@@ -9,6 +9,8 @@ import (
 	"errors"
 	"io"
 	"testing"
+
+	ledgercrypto "github.com/blinklabs-io/gompact/internal/ledger8/crypto"
 )
 
 const (
@@ -158,5 +160,58 @@ func TestSenderRecipient(t *testing.T) {
 	contractRecipient := NewContractSender(contract).Recipient()
 	if got, ok := contractRecipient.Contract(); !ok || got != contract {
 		t.Fatalf("contract recipient = %x, %v", got, ok)
+	}
+}
+
+func TestInfoEvolveFrom(t *testing.T) {
+	info := referenceInfo()
+	domain := []byte("coin-evolution")
+	amount := Amount{Low: 17, High: 19}
+	tokenType := ShieldedTokenType{0: 23, 31: 29}
+	evolved, err := info.EvolveFrom(domain, amount, tokenType)
+	if err != nil {
+		t.Fatalf("EvolveFrom() error = %v", err)
+	}
+	domainField, err := ledgercrypto.FieldFromLittleEndian(domain)
+	if err != nil {
+		t.Fatalf("FieldFromLittleEndian() error = %v", err)
+	}
+	wantNonce := ledgercrypto.UpgradeTransientHash(
+		ledgercrypto.PoseidonHash2(
+			domainField,
+			ledgercrypto.DegradePersistentHash(
+				[IdentifierSize]byte(info.Nonce),
+			),
+		),
+	)
+	if evolved.Nonce != Nonce(wantNonce) ||
+		evolved.Value != amount ||
+		evolved.Type != tokenType {
+		t.Fatalf("EvolveFrom() = %#v", evolved)
+	}
+	if evolved.Nonce[31] != 0 {
+		t.Fatalf("evolved nonce final byte = %d, want 0", evolved.Nonce[31])
+	}
+	if evolved.Nonce == info.Nonce {
+		t.Fatal("EvolveFrom() did not change nonce")
+	}
+}
+
+func TestInfoEvolveFromRejectsInvalidDomain(t *testing.T) {
+	tooLong := make([]byte, 33)
+	modulus := []byte{
+		0x01, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff,
+		0xfe, 0x5b, 0xfe, 0xff, 0x02, 0xa4, 0xbd, 0x53,
+		0x05, 0xd8, 0xa1, 0x09, 0x08, 0xd8, 0x39, 0x33,
+		0x48, 0x7d, 0x9d, 0x29, 0x53, 0xa7, 0xed, 0x73,
+	}
+	for _, domain := range [][]byte{tooLong, modulus} {
+		if _, err := referenceInfo().EvolveFrom(
+			domain,
+			Amount{},
+			ShieldedTokenType{},
+		); !errors.Is(err, ErrInvalidInfo) {
+			t.Fatalf("EvolveFrom(%x) error = %v", domain, err)
+		}
 	}
 }
