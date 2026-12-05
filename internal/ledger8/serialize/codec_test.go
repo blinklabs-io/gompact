@@ -71,3 +71,64 @@ func TestTaggedCodec(t *testing.T) {
 		t.Fatalf("wrong-tag error = %v", err)
 	}
 }
+
+func TestScaleBigIntRoundTrip(t *testing.T) {
+	testCases := [][]byte{
+		{},
+		{0x3f},
+		{0x40},
+		{0xff, 0x3f},
+		{0x00, 0x40},
+		{0xff, 0xff, 0xff, 0x3f},
+		{0x00, 0x00, 0x00, 0x40},
+		{1, 2, 3, 4, 5},
+	}
+	for _, testCase := range testCases {
+		var writer Writer
+		if err := writer.ScaleBigInt(testCase); err != nil {
+			t.Fatalf("ScaleBigInt(%x): %v", testCase, err)
+		}
+		reader := NewReader(writer.BytesValue())
+		decoded, err := reader.ScaleBigInt(max(len(testCase), 1))
+		if err != nil {
+			t.Fatalf("decode ScaleBigInt(%x): %v", testCase, err)
+		}
+		want := make([]byte, max(len(testCase), 1))
+		copy(want, testCase)
+		if !bytes.Equal(decoded, want) {
+			t.Fatalf("ScaleBigInt(%x) = %x", testCase, decoded)
+		}
+		if err := reader.Done(); err != nil {
+			t.Fatalf("ScaleBigInt(%x) trailing data: %v", testCase, err)
+		}
+	}
+}
+
+func TestScaleBigIntRejectsMalformedValues(t *testing.T) {
+	for _, encoded := range [][]byte{
+		{1, 0},
+		{2, 0, 0, 0},
+		{3, 1, 2, 0, 0},
+		{7, 1, 2, 3, 0, 0},
+	} {
+		if _, err := NewReader(encoded).ScaleBigInt(8); !errors.Is(
+			err,
+			ErrInvalidEncoding,
+		) {
+			t.Fatalf("ScaleBigInt(%x) error = %v", encoded, err)
+		}
+	}
+	if _, err := NewReader([]byte{3, 1, 2, 3, 4}).ScaleBigInt(3); !errors.Is(
+		err,
+		ErrInvalidEncoding,
+	) {
+		t.Fatalf("oversized ScaleBigInt error = %v", err)
+	}
+	var writer Writer
+	if err := writer.ScaleBigInt(make([]byte, 68)); !errors.Is(
+		err,
+		ErrInvalidEncoding,
+	) {
+		t.Fatalf("large ScaleBigInt error = %v", err)
+	}
+}

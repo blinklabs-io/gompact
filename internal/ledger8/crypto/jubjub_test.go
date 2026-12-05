@@ -112,6 +112,27 @@ func TestJubjubScalarParsing(t *testing.T) {
 	) {
 		t.Fatalf("subgroup order error = %v", err)
 	}
+	orderMinusOne := append([]byte{}, orderLittleEndian...)
+	orderMinusOne[0]--
+	maximum, err := ParseJubjubScalar(orderMinusOne)
+	if err != nil {
+		t.Fatalf("parse order minus one: %v", err)
+	}
+	one := JubjubScalarFromUint64(1)
+	if maximum.Add(one) != (JubjubScalar{}) {
+		t.Fatal("scalar addition did not reduce at the subgroup order")
+	}
+	if maximum.Neg() != one {
+		t.Fatal("scalar negation of order minus one is not one")
+	}
+	if one.Mul(JubjubScalarFromUint64(42)) != JubjubScalarFromUint64(42) {
+		t.Fatal("scalar multiplication identity failed")
+	}
+	var wide [64]byte
+	copy(wide[:], orderLittleEndian)
+	if JubjubScalarFromUniform(wide) != (JubjubScalar{}) {
+		t.Fatal("uniform scalar reduction did not reduce the subgroup order")
+	}
 	if _, err := ParseJubjubScalar(make([]byte, JubjubEncodingSize-1)); !errors.Is(
 		err,
 		ErrInvalidJubjubScalar,

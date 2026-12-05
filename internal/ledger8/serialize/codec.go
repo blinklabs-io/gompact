@@ -116,6 +116,61 @@ func (r *Reader) Bytes() ([]byte, error) {
 	return result, nil
 }
 
+// ScaleBigInt reads Midnight's canonical SCALE compact integer into a
+// zero-padded little-endian byte string of size bytes.
+func (r *Reader) ScaleBigInt(size int) ([]byte, error) {
+	if size < 0 || size > 67 {
+		return nil, fmt.Errorf("%w: invalid SCALE integer size %d", ErrInvalidEncoding, size)
+	}
+	first, err := r.Uint8()
+	if err != nil {
+		return nil, err
+	}
+	result := make([]byte, 67)
+	switch first & 0x03 {
+	case 0:
+		result[0] = first >> 2
+	case 1:
+		second, readErr := r.Uint8()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if second == 0 {
+			return nil, fmt.Errorf("%w: non-canonical SCALE integer", ErrInvalidEncoding)
+		}
+		result[0] = first>>2 | second<<6
+		result[1] = second >> 2
+	case 2:
+		encoded, readErr := r.Fixed(3)
+		if readErr != nil {
+			return nil, readErr
+		}
+		if encoded[1] == 0 && encoded[2] == 0 {
+			return nil, fmt.Errorf("%w: non-canonical SCALE integer", ErrInvalidEncoding)
+		}
+		result[0] = first>>2 | encoded[0]<<6
+		result[1] = encoded[0]>>2 | encoded[1]<<6
+		result[2] = encoded[1]>>2 | encoded[2]<<6
+		result[3] = encoded[2] >> 2
+	case 3:
+		length := int(first>>2) + 4
+		encoded, readErr := r.Fixed(uint64(length))
+		if readErr != nil {
+			return nil, readErr
+		}
+		if encoded[length-1] == 0 || length == 4 && encoded[3] < 64 {
+			return nil, fmt.Errorf("%w: non-canonical SCALE integer", ErrInvalidEncoding)
+		}
+		copy(result, encoded)
+	}
+	for _, value := range result[size:] {
+		if value != 0 {
+			return nil, fmt.Errorf("%w: SCALE integer exceeds destination", ErrInvalidEncoding)
+		}
+	}
+	return result[:size], nil
+}
+
 // Writer appends primitive ledger values to a byte buffer.
 type Writer struct {
 	data []byte
@@ -157,6 +212,46 @@ func (w *Writer) Bytes(data []byte) error {
 	}
 	w.Uint32(uint32(len(data))) // #nosec G115 -- bounded above
 	w.Fixed(data)
+	return nil
+}
+
+// ScaleBigInt appends a canonical SCALE compact integer from a little-endian
+// byte string.
+func (w *Writer) ScaleBigInt(data []byte) error {
+	if len(data) > 67 {
+		return fmt.Errorf("%w: SCALE integer is too large", ErrInvalidEncoding)
+	}
+	occupied := len(data)
+	for occupied > 0 && data[occupied-1] == 0 {
+		occupied--
+	}
+	canSqueeze := occupied == 0 || data[occupied-1] < 64
+	switch {
+	case occupied == 0 || occupied == 1 && canSqueeze:
+		var value byte
+		if occupied != 0 {
+			value = data[0]
+		}
+		w.Uint8(value << 2)
+	case occupied == 1 || occupied == 2 && canSqueeze:
+		var value uint16
+		for index := 0; index < occupied; index++ {
+			value |= uint16(data[index]) << (8 * index)
+		}
+		w.Uint8(byte(value<<2) | 1)
+		w.Uint8(byte(value >> 6))
+	case occupied <= 3 || occupied == 4 && canSqueeze:
+		var value uint32
+		for index := 0; index < occupied; index++ {
+			value |= uint32(data[index]) << (8 * index)
+		}
+		encoded := value<<2 | 2
+		w.Uint32(encoded)
+	default:
+		header := uint8(occupied - 4) // #nosec G115 -- occupied is at most 67
+		w.Uint8(header<<2 | 3)
+		w.Fixed(data[:occupied])
+	}
 	return nil
 }
 

@@ -212,12 +212,53 @@ func JubjubScalarFromUint64(value uint64) JubjubScalar {
 	return result
 }
 
-func (value JubjubScalar) bigInt() *big.Int {
-	var encoded [JubjubEncodingSize]byte
-	for index := range value {
-		encoded[len(encoded)-1-index] = value[index]
+// JubjubScalarFromUniform reduces a 64-byte little-endian value into the
+// embedded scalar field.
+func JubjubScalarFromUniform(value [64]byte) JubjubScalar {
+	return jubjubScalarFromBigInt(littleEndianBigInt(value[:]))
+}
+
+// Add returns value plus other in the embedded scalar field.
+func (value JubjubScalar) Add(other JubjubScalar) JubjubScalar {
+	result := new(big.Int).Add(value.bigInt(), other.bigInt())
+	return jubjubScalarFromBigInt(result)
+}
+
+// Mul returns value times other in the embedded scalar field.
+func (value JubjubScalar) Mul(other JubjubScalar) JubjubScalar {
+	result := new(big.Int).Mul(value.bigInt(), other.bigInt())
+	return jubjubScalarFromBigInt(result)
+}
+
+// Neg returns the additive inverse of value.
+func (value JubjubScalar) Neg() JubjubScalar {
+	if value == (JubjubScalar{}) {
+		return value
 	}
-	return new(big.Int).SetBytes(encoded[:])
+	result := new(big.Int).Sub(jubjubScalarOrder, value.bigInt())
+	return jubjubScalarFromBigInt(result)
+}
+
+func jubjubScalarFromBigInt(value *big.Int) JubjubScalar {
+	reduced := new(big.Int).Mod(value, jubjubScalarOrder)
+	encoded := reduced.Bytes()
+	var result JubjubScalar
+	for index := range encoded {
+		result[index] = encoded[len(encoded)-1-index]
+	}
+	return result
+}
+
+func littleEndianBigInt(value []byte) *big.Int {
+	encoded := make([]byte, len(value))
+	for index := range value {
+		encoded[index] = value[len(value)-1-index]
+	}
+	return new(big.Int).SetBytes(encoded)
+}
+
+func (value JubjubScalar) bigInt() *big.Int {
+	return littleEndianBigInt(value[:])
 }
 
 // Bytes returns the canonical little-endian scalar encoding.
