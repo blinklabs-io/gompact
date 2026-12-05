@@ -96,13 +96,23 @@ func (state *State) KnowsRoot(root ledgercrypto.MerkleTreeDigest) bool {
 	return state.historicalRoots[root] != 0
 }
 
-// ApplyOffer atomically checks and applies an offer. The returned map contains
-// each new commitment's assigned tree index.
+// AppliedOffer contains the consensus values produced while applying an offer.
+type AppliedOffer struct {
+	CommitmentIndices map[coin.Commitment]uint64
+	Binding           ledgercrypto.Pedersen
+}
+
+// ApplyOffer atomically validates and applies an offer.
 func (state *State) ApplyOffer(
 	offer Offer,
-) (map[coin.Commitment]uint64, error) {
+	segment uint16,
+) (AppliedOffer, error) {
 	if err := state.validate(); err != nil {
-		return nil, err
+		return AppliedOffer{}, err
+	}
+	binding, err := offer.Validate(segment)
+	if err != nil {
+		return AppliedOffer{}, err
 	}
 	pendingNullifiers := make(
 		map[coin.Nullifier]struct{},
@@ -110,13 +120,13 @@ func (state *State) ApplyOffer(
 	)
 	for _, input := range offer.Inputs {
 		if !state.KnowsRoot(input.MerkleTreeRoot) {
-			return nil, ErrUnknownMerkleRoot
+			return AppliedOffer{}, ErrUnknownMerkleRoot
 		}
 		if err := state.checkNullifier(
 			input.Nullifier,
 			pendingNullifiers,
 		); err != nil {
-			return nil, err
+			return AppliedOffer{}, err
 		}
 		pendingNullifiers[input.Nullifier] = struct{}{}
 	}
@@ -130,7 +140,7 @@ func (state *State) ApplyOffer(
 			output.CoinCommitment,
 			pendingCommitments,
 		); err != nil {
-			return nil, err
+			return AppliedOffer{}, err
 		}
 		pendingCommitments[output.CoinCommitment] = struct{}{}
 	}
@@ -139,14 +149,14 @@ func (state *State) ApplyOffer(
 			transient.Nullifier,
 			pendingNullifiers,
 		); err != nil {
-			return nil, err
+			return AppliedOffer{}, err
 		}
 		pendingNullifiers[transient.Nullifier] = struct{}{}
 		if err := state.checkCommitment(
 			transient.CoinCommitment,
 			pendingCommitments,
 		); err != nil {
-			return nil, err
+			return AppliedOffer{}, err
 		}
 		pendingCommitments[transient.CoinCommitment] = struct{}{}
 	}
@@ -156,7 +166,10 @@ func (state *State) ApplyOffer(
 	)
 	const capacity = uint64(1) << TreeHeight
 	if state.firstFree > capacity || newCount > capacity-state.firstFree {
-		return nil, fmt.Errorf("%w: commitment tree is full", ErrInvalidState)
+		return AppliedOffer{}, fmt.Errorf(
+			"%w: commitment tree is full",
+			ErrInvalidState,
+		)
 	}
 
 	newTree := state.tree
@@ -172,7 +185,7 @@ func (state *State) ApplyOffer(
 			[coin.IdentifierSize]byte(output.CoinCommitment),
 		)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrInvalidState, err)
+			return AppliedOffer{}, fmt.Errorf("%w: %w", ErrInvalidState, err)
 		}
 		indices[output.CoinCommitment] = nextIndex
 		nextIndex++
@@ -184,7 +197,7 @@ func (state *State) ApplyOffer(
 			[coin.IdentifierSize]byte(transient.CoinCommitment),
 		)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrInvalidState, err)
+			return AppliedOffer{}, fmt.Errorf("%w: %w", ErrInvalidState, err)
 		}
 		indices[transient.CoinCommitment] = nextIndex
 		nextIndex++
@@ -198,7 +211,10 @@ func (state *State) ApplyOffer(
 	}
 	state.tree = newTree
 	state.firstFree = nextIndex
-	return indices, nil
+	return AppliedOffer{
+		CommitmentIndices: indices,
+		Binding:           binding,
+	}, nil
 }
 
 // PostBlockUpdate records the current root at timestamp and removes roots
