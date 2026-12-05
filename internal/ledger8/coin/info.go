@@ -10,11 +10,13 @@ import (
 	"io"
 
 	ledgercrypto "github.com/blinklabs-io/gompact/internal/ledger8/crypto"
+	blsfr "github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
 )
 
 const (
 	InfoSize          = IdentifierSize*2 + 16
 	QualifiedInfoSize = InfoSize + 8
+	InfoFieldSize     = 5
 )
 
 var ErrInvalidInfo = errors.New("invalid ledger-8 coin information")
@@ -23,6 +25,89 @@ var ErrInvalidInfo = errors.New("invalid ledger-8 coin information")
 type Amount struct {
 	Low  uint64
 	High uint64
+}
+
+// FieldElements returns Midnight's proof-system representation of value.
+func (value Info) FieldElements() [InfoFieldSize]blsfr.Element {
+	nonce := identifierFieldElements([IdentifierSize]byte(value.Nonce))
+	tokenType := identifierFieldElements([IdentifierSize]byte(value.Type))
+	var amountBytes [16]byte
+	binary.LittleEndian.PutUint64(amountBytes[:8], value.Value.Low)
+	binary.LittleEndian.PutUint64(amountBytes[8:], value.Value.High)
+	amount, err := ledgercrypto.FieldFromLittleEndian(amountBytes[:])
+	if err != nil {
+		panic("128-bit coin amount must fit the BLS scalar field")
+	}
+	return [InfoFieldSize]blsfr.Element{
+		nonce[0],
+		nonce[1],
+		tokenType[0],
+		tokenType[1],
+		amount,
+	}
+}
+
+// InfoFromFieldElements decodes Midnight's proof-system coin representation.
+func InfoFromFieldElements(fields []blsfr.Element) (Info, error) {
+	if len(fields) != InfoFieldSize {
+		return Info{}, fmt.Errorf(
+			"%w: got %d fields, want %d",
+			ErrInvalidInfo,
+			len(fields),
+			InfoFieldSize,
+		)
+	}
+	nonce, err := identifierFromFieldElements(fields[:2])
+	if err != nil {
+		return Info{}, fmt.Errorf("%w: nonce: %w", ErrInvalidInfo, err)
+	}
+	tokenType, err := identifierFromFieldElements(fields[2:4])
+	if err != nil {
+		return Info{}, fmt.Errorf("%w: token type: %w", ErrInvalidInfo, err)
+	}
+	amountBytes := ledgercrypto.FieldLittleEndian(fields[4])
+	if len(amountBytes) > 16 {
+		return Info{}, fmt.Errorf("%w: amount exceeds 128 bits", ErrInvalidInfo)
+	}
+	var amount [16]byte
+	copy(amount[:], amountBytes)
+	return Info{
+		Nonce: Nonce(nonce),
+		Type:  ShieldedTokenType(tokenType),
+		Value: Amount{
+			Low:  binary.LittleEndian.Uint64(amount[:8]),
+			High: binary.LittleEndian.Uint64(amount[8:]),
+		},
+	}, nil
+}
+
+func identifierFieldElements(value [IdentifierSize]byte) [2]blsfr.Element {
+	high, err := ledgercrypto.FieldFromLittleEndian(value[31:])
+	if err != nil {
+		panic("one-byte identifier chunk must fit the BLS scalar field")
+	}
+	low, err := ledgercrypto.FieldFromLittleEndian(value[:31])
+	if err != nil {
+		panic("31-byte identifier chunk must fit the BLS scalar field")
+	}
+	return [2]blsfr.Element{high, low}
+}
+
+func identifierFromFieldElements(fields []blsfr.Element) ([IdentifierSize]byte, error) {
+	var result [IdentifierSize]byte
+	if len(fields) != 2 {
+		return result, errors.New("expected two identifier fields")
+	}
+	high := ledgercrypto.FieldLittleEndian(fields[0])
+	low := ledgercrypto.FieldLittleEndian(fields[1])
+	if len(high) > 1 || len(low) > 31 {
+		return result, errors.New("identifier field exceeds its byte range")
+	}
+	copy(result[:31], low)
+	if len(high) != 0 {
+		result[31] = high[0]
+	}
+	return result, nil
 }
 
 // AppendBinary appends the canonical little-endian amount representation.
