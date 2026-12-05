@@ -70,6 +70,9 @@ func BuildCircuitMetadata(
 		adviceColumnCount < packedKeccakAdviceColumnCount {
 		adviceColumnCount = packedKeccakAdviceColumnCount
 	}
+	if architecture.Blake2b && adviceColumnCount < blake2bAdviceColumnCount {
+		adviceColumnCount = blake2bAdviceColumnCount
+	}
 	adviceColumns := make([]CircuitColumn, adviceColumnCount)
 	for index := range adviceColumns {
 		adviceColumns[index] = builder.AdviceColumn()
@@ -128,13 +131,25 @@ func BuildCircuitMetadata(
 			return CircuitMetadata{}, err
 		}
 	}
+	var externalConstantColumn CircuitColumn
+	if architecture.Keccak256 || architecture.SHA3_256 || architecture.Blake2b {
+		externalConstantColumn = builder.FixedColumn()
+	}
 	if architecture.Keccak256 || architecture.SHA3_256 {
-		constantColumn := builder.FixedColumn()
 		if err := configurePackedKeccak(
 			&builder,
-			constantColumn,
+			externalConstantColumn,
 			adviceColumns,
 			fixedColumns,
+		); err != nil {
+			return CircuitMetadata{}, err
+		}
+	}
+	if architecture.Blake2b {
+		if err := configureBlake2b(
+			&builder,
+			externalConstantColumn,
+			adviceColumns,
 		); err != nil {
 			return CircuitMetadata{}, err
 		}
@@ -144,8 +159,6 @@ func BuildCircuitMetadata(
 
 func unsupportedCircuitFeature(architecture Architecture) string {
 	switch {
-	case architecture.Blake2b:
-		return "Blake2b"
 	case architecture.Secp256k1:
 		return "Secp256k1"
 	case architecture.BLS12381:

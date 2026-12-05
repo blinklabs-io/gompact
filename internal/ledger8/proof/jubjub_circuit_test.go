@@ -69,7 +69,6 @@ func TestBuildCircuitMetadataMatchesBaseHelper(t *testing.T) {
 
 func TestBuildCircuitMetadataRejectsUnsupportedFeatures(t *testing.T) {
 	tests := []Architecture{
-		{Blake2b: true},
 		{Secp256k1: true},
 		{BLS12381: true},
 		{Base64: true},
