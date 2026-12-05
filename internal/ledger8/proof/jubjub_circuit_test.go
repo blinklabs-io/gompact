@@ -71,7 +71,6 @@ func TestBuildCircuitMetadataRejectsUnsupportedFeatures(t *testing.T) {
 	tests := []Architecture{
 		{Secp256k1: true},
 		{BLS12381: true},
-		{Base64: true},
 		{Automaton: true},
 	}
 	for index, architecture := range tests {

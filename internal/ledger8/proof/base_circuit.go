@@ -131,6 +131,11 @@ func BuildCircuitMetadata(
 			return CircuitMetadata{}, err
 		}
 	}
+	if architecture.Base64 {
+		if err := configureBase64(&builder, adviceColumns); err != nil {
+			return CircuitMetadata{}, err
+		}
+	}
 	var externalConstantColumn CircuitColumn
 	if architecture.Keccak256 || architecture.SHA3_256 || architecture.Blake2b {
 		externalConstantColumn = builder.FixedColumn()
@@ -163,8 +168,6 @@ func unsupportedCircuitFeature(architecture Architecture) string {
 		return "Secp256k1"
 	case architecture.BLS12381:
 		return "BLS12381"
-	case architecture.Base64:
-		return "Base64"
 	case architecture.Automaton:
 		return "Automaton"
 	default:
