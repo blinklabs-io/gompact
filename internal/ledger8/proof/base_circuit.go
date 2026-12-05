@@ -66,6 +66,10 @@ func BuildCircuitMetadata(
 	if architecture.SHA512 && adviceColumnCount < sha512AdviceColumnCount {
 		adviceColumnCount = sha512AdviceColumnCount
 	}
+	if (architecture.Keccak256 || architecture.SHA3_256) &&
+		adviceColumnCount < packedKeccakAdviceColumnCount {
+		adviceColumnCount = packedKeccakAdviceColumnCount
+	}
 	adviceColumns := make([]CircuitColumn, adviceColumnCount)
 	for index := range adviceColumns {
 		adviceColumns[index] = builder.AdviceColumn()
@@ -124,15 +128,22 @@ func BuildCircuitMetadata(
 			return CircuitMetadata{}, err
 		}
 	}
+	if architecture.Keccak256 || architecture.SHA3_256 {
+		constantColumn := builder.FixedColumn()
+		if err := configurePackedKeccak(
+			&builder,
+			constantColumn,
+			adviceColumns,
+			fixedColumns,
+		); err != nil {
+			return CircuitMetadata{}, err
+		}
+	}
 	return builder.Metadata()
 }
 
 func unsupportedCircuitFeature(architecture Architecture) string {
 	switch {
-	case architecture.Keccak256:
-		return "Keccak256"
-	case architecture.SHA3_256:
-		return "SHA3_256"
 	case architecture.Blake2b:
 		return "Blake2b"
 	case architecture.Secp256k1:
