@@ -111,6 +111,7 @@ func TestDecodeVerifierKeyRejectsInvalidInput(t *testing.T) {
 
 	tests := map[string][]byte{
 		"empty":                 nil,
+		"oversized key":         make([]byte, maxVerifierKeySize+1),
 		"architecture version":  replaceByte(valid, 0, 2),
 		"non-canonical boolean": replaceByte(valid, 4, 2),
 		"proof-system version":  replaceByte(valid, 21, 2),

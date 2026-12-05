@@ -14,6 +14,7 @@ import (
 const (
 	architectureVersion = 1
 	verifierKeyVersion  = 3
+	maxVerifierKeySize  = 50_000
 )
 
 var ErrInvalidVerifierKey = errors.New("invalid ledger-8 verifier key")
@@ -50,6 +51,14 @@ type VerifierKey struct {
 // DecodeVerifierKey decodes the canonical processed verifier-key encoding
 // used by the ledger-8 transient-crypto crate.
 func DecodeVerifierKey(data []byte) (VerifierKey, error) {
+	if len(data) > maxVerifierKeySize {
+		return VerifierKey{}, fmt.Errorf(
+			"%w: processed key has %d bytes, maximum is %d",
+			ErrInvalidVerifierKey,
+			len(data),
+			maxVerifierKeySize,
+		)
+	}
 	reader := serialize.NewReader(data)
 	architecture, err := decodeArchitecture(reader)
 	if err != nil {
