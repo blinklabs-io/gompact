@@ -88,12 +88,12 @@ func DecodeVerifierKey(data []byte) (VerifierKey, error) {
 	if err != nil {
 		return VerifierKey{}, invalidVerifierKey("read circuit size", err)
 	}
-	if k > ledger8MaxDegree {
+	if k > scalarTwoAdicity {
 		return VerifierKey{}, fmt.Errorf(
 			"%w: circuit size %d exceeds ledger-8 maximum %d",
 			ErrInvalidVerifierKey,
 			k,
-			ledger8MaxDegree,
+			scalarTwoAdicity,
 		)
 	}
 

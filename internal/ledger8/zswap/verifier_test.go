@@ -1,0 +1,115 @@
+// Copyright 2026 Blink Labs Software
+// SPDX-License-Identifier: Apache-2.0
+
+package zswap
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"testing"
+
+	"github.com/blinklabs-io/gompact/internal/ledger8/coin"
+)
+
+func TestNewVerifierRustKeys(t *testing.T) {
+	testCases := []struct {
+		name    string
+		encoded string
+		digest  string
+	}{
+		{
+			name:    "spend",
+			encoded: spendVerifierKeyBase64,
+			digest:  "544554effd7ae9fb9063be52a9ec2a986756301071fcd97bb4598fb45a335658",
+		},
+		{
+			name:    "output",
+			encoded: outputVerifierKeyBase64,
+			digest:  "72e8074856f2f5c504ade25a86a2b8902c64aeb9497c4c8e6b26dea842a0ab08",
+		},
+	}
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			encoded, err := base64.StdEncoding.DecodeString(test.encoded)
+			if err != nil {
+				t.Fatalf("decode verifier key: %v", err)
+			}
+			digest := sha256.Sum256(encoded)
+			if got := hex.EncodeToString(digest[:]); got != test.digest {
+				t.Fatalf("verifier-key digest = %s, want %s", got, test.digest)
+			}
+		})
+	}
+
+	verifier, err := NewVerifier()
+	if err != nil {
+		t.Fatalf("NewVerifier(): %v", err)
+	}
+	binding, err := verifier.VerifyOffer(Offer{}, 0)
+	if err != nil {
+		t.Fatalf("VerifyOffer(empty): %v", err)
+	}
+	if !binding.Point().IsIdentity() {
+		t.Fatal("empty offer has a non-identity binding")
+	}
+}
+
+func TestVerifierRejectsMalformedProofs(t *testing.T) {
+	verifier, err := NewVerifier()
+	if err != nil {
+		t.Fatalf("NewVerifier(): %v", err)
+	}
+	input := Input{Proof: []byte{1}}
+	if err := verifier.VerifyInput(input, 0); !errors.Is(err, ErrInvalidProof) {
+		t.Fatalf("VerifyInput() error = %v", err)
+	}
+	output := Output{Proof: []byte{1}}
+	if err := verifier.VerifyOutput(output, 0); !errors.Is(err, ErrInvalidProof) {
+		t.Fatalf("VerifyOutput() error = %v", err)
+	}
+	if _, err := verifier.VerifyOffer(
+		Offer{Inputs: []Input{input}},
+		0,
+	); !errors.Is(err, ErrInvalidProof) {
+		t.Fatalf("VerifyOffer(input) error = %v", err)
+	}
+	if _, err := verifier.VerifyOffer(
+		Offer{Outputs: []Output{output}},
+		0,
+	); !errors.Is(err, ErrInvalidProof) {
+		t.Fatalf("VerifyOffer(output) error = %v", err)
+	}
+	if _, err := verifier.VerifyOffer(Offer{Transients: []Transient{{
+		InputProof:  []byte{1},
+		OutputProof: []byte{1},
+	}}}, 0); !errors.Is(err, ErrInvalidProof) {
+		t.Fatalf("VerifyOffer(transient) error = %v", err)
+	}
+}
+
+func TestVerifierRejectsContractCiphertextBeforeProof(t *testing.T) {
+	verifier, err := NewVerifier()
+	if err != nil {
+		t.Fatalf("NewVerifier(): %v", err)
+	}
+	address := coin.ContractAddress{0: 1}
+	output := Output{
+		ContractAddress: &address,
+		Ciphertext:      &CoinCiphertext{},
+		Proof:           []byte{1},
+	}
+	if err := verifier.VerifyOutput(output, 0); !errors.Is(
+		err,
+		ErrContractCiphertext,
+	) {
+		t.Fatalf("VerifyOutput() error = %v", err)
+	}
+	if _, err := verifier.VerifyOffer(
+		Offer{Outputs: []Output{output}},
+		0,
+	); !errors.Is(err, ErrContractCiphertext) {
+		t.Fatalf("VerifyOffer() error = %v", err)
+	}
+}

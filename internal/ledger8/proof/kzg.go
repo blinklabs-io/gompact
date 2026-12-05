@@ -22,10 +22,10 @@ const (
 	// ledger-8 transient-crypto crate as bls_midnight_2p14.
 	Ledger8ParamsSHA256 = "fc253016885ec830e97808c9ec920bb5cab5c21af590380a6cb5eb0538e2b244"
 
-	ledger8MaxDegree = 14
-	rawG1Size        = bls12381.SizeOfG1AffineUncompressed
-	rawG2Size        = bls12381.SizeOfG2AffineUncompressed
-	ledger8SG2       = "a4bbe1a24fcc4f988c6ef268d0c1160eac0a0c4f53d80bd7" +
+	ledger8ParamsDegree = 14
+	rawG1Size           = bls12381.SizeOfG1AffineUncompressed
+	rawG2Size           = bls12381.SizeOfG2AffineUncompressed
+	ledger8SG2          = "a4bbe1a24fcc4f988c6ef268d0c1160eac0a0c4f53d80bd7" +
 		"4f3d2e4667be27408625a83825354e27c70859883102eb43" +
 		"07acb569b3187c0fd1993980aa52a6e9e2080b9697fab96a" +
 		"bd5c5f1c3b988256f2d99366f1bbccf13cf0e20702fee18c"
@@ -56,11 +56,11 @@ func ReadVerifierParams(reader io.Reader) (VerifierParams, error) {
 		return VerifierParams{}, fmt.Errorf("read KZG degree: %w", err)
 	}
 	degree := binary.LittleEndian.Uint32(encodedDegree[:])
-	if degree > ledger8MaxDegree {
+	if degree > ledger8ParamsDegree {
 		return VerifierParams{}, fmt.Errorf(
 			"KZG degree %d exceeds ledger-8 maximum %d",
 			degree,
-			ledger8MaxDegree,
+			ledger8ParamsDegree,
 		)
 	}
 

@@ -89,8 +89,8 @@ func TestNewEvaluationDomainRejectsInvalidInput(t *testing.T) {
 	}{
 		{degree: 0, k: 4},
 		{degree: 1, k: 4},
-		{degree: 3, k: ledger8MaxDegree + 1},
-		{degree: ^uint32(0), k: ledger8MaxDegree},
+		{degree: 3, k: scalarTwoAdicity + 1},
+		{degree: ^uint32(0), k: scalarTwoAdicity},
 	}
 	for _, test := range tests {
 		_, err := NewEvaluationDomain(test.degree, test.k)

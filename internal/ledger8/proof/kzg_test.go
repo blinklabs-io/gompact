@@ -67,7 +67,7 @@ func TestReadVerifierParamsRejectsInvalidInput(t *testing.T) {
 		{
 			name: "excessive degree",
 			input: []byte{
-				ledger8MaxDegree + 1, 0, 0, 0,
+				ledger8ParamsDegree + 1, 0, 0, 0,
 			},
 		},
 		{

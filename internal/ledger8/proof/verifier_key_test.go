@@ -115,7 +115,7 @@ func TestDecodeVerifierKeyRejectsInvalidInput(t *testing.T) {
 		"architecture version":  replaceByte(valid, 0, 2),
 		"non-canonical boolean": replaceByte(valid, 4, 2),
 		"proof-system version":  replaceByte(valid, 21, 2),
-		"oversized circuit":     replaceByte(valid, 22, ledger8MaxDegree+1),
+		"oversized circuit":     replaceByte(valid, 22, scalarTwoAdicity+1),
 		"truncated commitment":  valid[:len(valid)-1],
 		"invalid commitment":    replaceByte(valid, 27, 0xff),
 		"partial permutation":   append(append([]byte(nil), valid...), 0),

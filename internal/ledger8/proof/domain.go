@@ -36,12 +36,12 @@ func NewEvaluationDomain(degree uint32, k uint8) (EvaluationDomain, error) {
 			degree,
 		)
 	}
-	if k > ledger8MaxDegree {
+	if k > scalarTwoAdicity {
 		return EvaluationDomain{}, fmt.Errorf(
 			"%w: circuit size %d exceeds ledger-8 maximum %d",
 			ErrInvalidEvaluationDomain,
 			k,
-			ledger8MaxDegree,
+			scalarTwoAdicity,
 		)
 	}
 
