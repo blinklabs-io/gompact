@@ -30,12 +30,31 @@ func fieldElement(limb0, limb1, limb2, limb3 uint64) blsfr.Element {
 	return result
 }
 
+// PoseidonHash applies Midnight's fixed-length Poseidon hash to inputs.
+func PoseidonHash(inputs ...blsfr.Element) blsfr.Element {
+	inputLength := uint64(len(inputs)) // #nosec G115 -- slice length fits uint64
+	state := [poseidonWidth]blsfr.Element{
+		{},
+		{},
+		blsfr.NewElement(inputLength),
+	}
+	for offset := 0; offset < len(inputs); offset += poseidonWidth - 1 {
+		end := min(offset+poseidonWidth-1, len(inputs))
+		for index := offset; index < end; index++ {
+			state[index-offset].Add(
+				&state[index-offset],
+				&inputs[index],
+			)
+		}
+		poseidonPermutation(&state)
+	}
+	return state[0]
+}
+
 // PoseidonHash2 applies Midnight's fixed-length Poseidon hash to two BLS
 // scalar-field elements.
 func PoseidonHash2(left, right blsfr.Element) blsfr.Element {
-	state := [poseidonWidth]blsfr.Element{left, right, blsfr.NewElement(2)}
-	poseidonPermutation(&state)
-	return state[0]
+	return PoseidonHash(left, right)
 }
 
 // PoseidonSponge implements Midnight's unbounded Poseidon sponge. Its zero

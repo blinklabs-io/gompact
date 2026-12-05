@@ -11,6 +11,7 @@ import (
 
 	"github.com/blinklabs-io/gompact/internal/ledger8/coin"
 	ledgercrypto "github.com/blinklabs-io/gompact/internal/ledger8/crypto"
+	blsfr "github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
 )
 
 const rustCoinCiphertext = "22fbe047e9dacd6657a9dcf9580391da" +
@@ -50,6 +51,10 @@ func TestCoinCiphertextRustVector(t *testing.T) {
 	}
 	if got := hex.EncodeToString(encoded); got != rustCoinCiphertext {
 		t.Fatalf("ciphertext = %s, want %s", got, rustCoinCiphertext)
+	}
+	if got := fieldHex(ciphertext.Binding()); got !=
+		"2b0b5372660a1682683a85ad5f45c44e5e03552f58452c7913b6e54588655c19" {
+		t.Fatalf("ciphertext binding = %s", got)
 	}
 	decoded, err := ParseCoinCiphertext(encoded)
 	if err != nil {
@@ -107,4 +112,10 @@ func referenceCoinInfo() coin.Info {
 			High: 0x1122334455667788,
 		},
 	}
+}
+
+func fieldHex(value blsfr.Element) string {
+	encoded := make([]byte, blsfr.Bytes)
+	copy(encoded, ledgercrypto.FieldLittleEndian(value))
+	return hex.EncodeToString(encoded)
 }

@@ -18,6 +18,16 @@ const CoinCiphertextFieldCount = coin.InfoFieldSize + 1
 
 var ErrInvalidCoinCiphertext = errors.New("invalid ledger-8 coin ciphertext")
 
+var coinCiphertextDomain = func() blsfr.Element {
+	result, err := ledgercrypto.FieldFromLittleEndian(
+		[]byte("midnight:zswap-ciphertext"),
+	)
+	if err != nil {
+		panic("coin ciphertext domain must fit the BLS scalar field")
+	}
+	return result
+}()
+
 // CoinCiphertext is the fixed-size encrypted representation of shielded coin
 // information.
 type CoinCiphertext struct {
@@ -143,4 +153,18 @@ func (ciphertext CoinCiphertext) Challenge() ledgercrypto.JubjubPoint {
 // Elements returns the encrypted field elements.
 func (ciphertext CoinCiphertext) Elements() [CoinCiphertextFieldCount]blsfr.Element {
 	return ciphertext.elements
+}
+
+// Binding returns the transient field commitment used as the ciphertext's
+// Zswap proof binding input.
+func (ciphertext CoinCiphertext) Binding() blsfr.Element {
+	x, y, ok := ciphertext.challenge.Coordinates()
+	if !ok {
+		x = blsfr.Element{}
+		y = blsfr.Element{}
+	}
+	opening := ledgercrypto.PoseidonHash(coinCiphertextDomain, x, y)
+	preimage := [CoinCiphertextFieldCount + 1]blsfr.Element{opening}
+	copy(preimage[1:], ciphertext.elements[:])
+	return ledgercrypto.PoseidonHash(preimage[:]...)
 }
