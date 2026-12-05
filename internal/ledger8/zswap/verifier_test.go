@@ -52,11 +52,11 @@ func TestNewVerifierRustKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewVerifier(): %v", err)
 	}
-	binding, err := verifier.VerifyOffer(Offer{}, 0)
+	verified, err := verifier.VerifyOffer(Offer{}, 0)
 	if err != nil {
 		t.Fatalf("VerifyOffer(empty): %v", err)
 	}
-	if !binding.Point().IsIdentity() {
+	if !verified.Binding().Point().IsIdentity() {
 		t.Fatal("empty offer has a non-identity binding")
 	}
 }
@@ -123,5 +123,31 @@ func TestVerifierRejectsContractCiphertextBeforeProof(t *testing.T) {
 		0,
 	); !errors.Is(err, ErrContractCiphertext) {
 		t.Fatalf("VerifyOffer() error = %v", err)
+	}
+}
+
+func TestVerifiedOfferSnapshotsMutableInput(t *testing.T) {
+	verifier, err := NewVerifier()
+	if err != nil {
+		t.Fatalf("NewVerifier(): %v", err)
+	}
+	offer := Offer{Deltas: []Delta{{
+		TokenType: coin.ShieldedTokenType{0: 1},
+		Value:     SignedAmountFromInt64(1),
+	}}}
+	verified, err := verifier.VerifyOffer(offer, 7)
+	if err != nil {
+		t.Fatalf("VerifyOffer(): %v", err)
+	}
+	want := verified.Binding()
+	offer.Deltas[0].Value = SignedAmountFromInt64(2)
+
+	state := NewState()
+	applied, err := state.ApplyOffer(verified)
+	if err != nil {
+		t.Fatalf("ApplyOffer(): %v", err)
+	}
+	if !applied.Binding.Point().Equal(want.Point()) {
+		t.Fatal("verified offer changed after its source was mutated")
 	}
 }

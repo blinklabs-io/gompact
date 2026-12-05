@@ -104,15 +104,21 @@ type AppliedOffer struct {
 
 // ApplyOffer atomically validates and applies an offer.
 func (state *State) ApplyOffer(
-	offer Offer,
-	segment uint16,
+	verified VerifiedOffer,
 ) (AppliedOffer, error) {
 	if err := state.validate(); err != nil {
 		return AppliedOffer{}, err
 	}
-	binding, err := offer.Validate(segment)
+	offer := verified.offer
+	binding, err := offer.Validate(verified.segment)
 	if err != nil {
 		return AppliedOffer{}, err
+	}
+	if !binding.Point().Equal(verified.binding.Point()) {
+		return AppliedOffer{}, fmt.Errorf(
+			"%w: verified offer binding mismatch",
+			ErrInvalidState,
+		)
 	}
 	pendingNullifiers := make(
 		map[coin.Nullifier]struct{},
@@ -213,7 +219,7 @@ func (state *State) ApplyOffer(
 	state.firstFree = nextIndex
 	return AppliedOffer{
 		CommitmentIndices: indices,
-		Binding:           binding,
+		Binding:           verified.binding,
 	}, nil
 }
 

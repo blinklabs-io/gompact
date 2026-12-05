@@ -22,7 +22,7 @@ func TestStateAppliesOfferRustRoot(t *testing.T) {
 	nullifier1 := testNullifier(96)
 	commitment0 := testCommitment(0)
 	commitment1 := testCommitment(32)
-	applied, err := state.ApplyOffer(Offer{
+	applied, err := state.ApplyOffer(testVerifiedOffer(t, Offer{
 		Inputs: []Input{{
 			Nullifier:      nullifier0,
 			MerkleTreeRoot: blankRoot,
@@ -32,7 +32,7 @@ func TestStateAppliesOfferRustRoot(t *testing.T) {
 			Nullifier:      nullifier1,
 			CoinCommitment: commitment1,
 		}},
-	}, 0)
+	}, 0))
 	if err != nil {
 		t.Fatalf("ApplyOffer(): %v", err)
 	}
@@ -111,7 +111,9 @@ func TestStateRejectsOfferAtomically(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			beforeRoot := state.TreeRoot()
 			beforeIndex := state.FirstFree()
-			if _, err := state.ApplyOffer(test.offer, 0); !errors.Is(err, test.want) {
+			if _, err := state.ApplyOffer(
+				testVerifiedOffer(t, test.offer, 0),
+			); !errors.Is(err, test.want) {
 				t.Fatalf("ApplyOffer() error = %v, want %v", err, test.want)
 			}
 			if !state.TreeRoot().Equal(beforeRoot) || state.FirstFree() != beforeIndex ||
@@ -124,20 +126,20 @@ func TestStateRejectsOfferAtomically(t *testing.T) {
 		})
 	}
 
-	if _, err := state.ApplyOffer(Offer{
+	if _, err := state.ApplyOffer(testVerifiedOffer(t, Offer{
 		Inputs:  []Input{{Nullifier: nullifier, MerkleTreeRoot: root}},
 		Outputs: []Output{{CoinCommitment: commitment}},
-	}, 0); err != nil {
+	}, 0)); err != nil {
 		t.Fatalf("valid ApplyOffer(): %v", err)
 	}
-	if _, err := state.ApplyOffer(Offer{
+	if _, err := state.ApplyOffer(testVerifiedOffer(t, Offer{
 		Inputs: []Input{{Nullifier: nullifier, MerkleTreeRoot: root}},
-	}, 0); !errors.Is(err, ErrNullifierAlreadyPresent) {
+	}, 0)); !errors.Is(err, ErrNullifierAlreadyPresent) {
 		t.Fatalf("repeated nullifier error = %v", err)
 	}
-	if _, err := state.ApplyOffer(Offer{
+	if _, err := state.ApplyOffer(testVerifiedOffer(t, Offer{
 		Outputs: []Output{{CoinCommitment: commitment}},
-	}, 0); !errors.Is(err, ErrCommitmentAlreadyPresent) {
+	}, 0)); !errors.Is(err, ErrCommitmentAlreadyPresent) {
 		t.Fatalf("repeated commitment error = %v", err)
 	}
 }
@@ -148,9 +150,9 @@ func TestStateHistoricalRootWindow(t *testing.T) {
 	if err := state.PostBlockUpdate(0); err != nil {
 		t.Fatalf("PostBlockUpdate(0): %v", err)
 	}
-	if _, err := state.ApplyOffer(Offer{
+	if _, err := state.ApplyOffer(testVerifiedOffer(t, Offer{
 		Outputs: []Output{{CoinCommitment: testCommitment(1)}},
-	}, 0); err != nil {
+	}, 0)); err != nil {
 		t.Fatalf("ApplyOffer(): %v", err)
 	}
 	currentRoot := state.TreeRoot()
@@ -172,9 +174,9 @@ func TestStateHistoricalRootWindow(t *testing.T) {
 	if err := replacement.PostBlockUpdate(10); err != nil {
 		t.Fatalf("replacement PostBlockUpdate(): %v", err)
 	}
-	if _, err := replacement.ApplyOffer(Offer{
+	if _, err := replacement.ApplyOffer(testVerifiedOffer(t, Offer{
 		Outputs: []Output{{CoinCommitment: testCommitment(2)}},
-	}, 0); err != nil {
+	}, 0)); err != nil {
 		t.Fatalf("replacement ApplyOffer(): %v", err)
 	}
 	if err := replacement.PostBlockUpdate(10); err != nil {
@@ -188,7 +190,7 @@ func TestStateHistoricalRootWindow(t *testing.T) {
 
 func TestStateRejectsInvalidAndFullState(t *testing.T) {
 	var zero State
-	if _, err := zero.ApplyOffer(Offer{}, 0); !errors.Is(err, ErrInvalidState) {
+	if _, err := zero.ApplyOffer(VerifiedOffer{}); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("zero State ApplyOffer() error = %v", err)
 	}
 	if err := zero.PostBlockUpdate(0); !errors.Is(err, ErrInvalidState) {
@@ -197,9 +199,9 @@ func TestStateRejectsInvalidAndFullState(t *testing.T) {
 
 	state := NewState()
 	state.firstFree = uint64(1) << TreeHeight
-	if _, err := state.ApplyOffer(Offer{
+	if _, err := state.ApplyOffer(testVerifiedOffer(t, Offer{
 		Outputs: []Output{{CoinCommitment: testCommitment(0)}},
-	}, 0); !errors.Is(err, ErrInvalidState) {
+	}, 0)); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("full State ApplyOffer() error = %v", err)
 	}
 }
@@ -218,6 +220,19 @@ func testCommitment(start byte) coin.Commitment {
 		result[index] = start + byte(index)
 	}
 	return result
+}
+
+func testVerifiedOffer(t *testing.T, offer Offer, segment uint16) VerifiedOffer {
+	t.Helper()
+	binding, err := offer.Validate(segment)
+	if err != nil {
+		t.Fatalf("validate test offer: %v", err)
+	}
+	return VerifiedOffer{
+		offer:   cloneOffer(offer),
+		segment: segment,
+		binding: binding,
+	}
 }
 
 func blsField(value uint64) blsfr.Element {

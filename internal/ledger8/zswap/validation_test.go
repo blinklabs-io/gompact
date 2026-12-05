@@ -174,7 +174,10 @@ func TestStateRejectsMalformedOfferBeforeMutation(t *testing.T) {
 		{CoinCommitment: testCommitment(2)},
 		{CoinCommitment: testCommitment(1)},
 	}}
-	if _, err := state.ApplyOffer(offer, 0); !errors.Is(
+	if _, err := state.ApplyOffer(VerifiedOffer{
+		offer:   cloneOffer(offer),
+		segment: 0,
+	}); !errors.Is(
 		err,
 		ErrOfferNotNormalized,
 	) {

@@ -31,6 +31,19 @@ type Verifier struct {
 	output proof.Verifier
 }
 
+// VerifiedOffer is an immutable offer accepted by the canonical proof
+// verifier. Its zero value represents a verified empty offer.
+type VerifiedOffer struct {
+	offer   Offer
+	segment uint16
+	binding ledgercrypto.Pedersen
+}
+
+// Binding returns the offer's aggregate value-binding commitment.
+func (offer VerifiedOffer) Binding() ledgercrypto.Pedersen {
+	return offer.binding
+}
+
 // NewVerifier returns the cached ledger-8 Zswap verifier.
 func NewVerifier() (Verifier, error) {
 	return builtInVerifier()
@@ -71,10 +84,10 @@ func (verifier Verifier) VerifyOutput(output Output, segment uint16) error {
 func (verifier Verifier) VerifyOffer(
 	offer Offer,
 	segment uint16,
-) (ledgercrypto.Pedersen, error) {
+) (VerifiedOffer, error) {
 	for index, input := range offer.Inputs {
 		if err := verifier.VerifyInput(input, segment); err != nil {
-			return ledgercrypto.Pedersen{}, fmt.Errorf(
+			return VerifiedOffer{}, fmt.Errorf(
 				"verify input %d: %w",
 				index,
 				err,
@@ -83,7 +96,7 @@ func (verifier Verifier) VerifyOffer(
 	}
 	for index, output := range offer.Outputs {
 		if err := verifier.VerifyOutput(output, segment); err != nil {
-			return ledgercrypto.Pedersen{}, fmt.Errorf(
+			return VerifiedOffer{}, fmt.Errorf(
 				"verify output %d: %w",
 				index,
 				err,
@@ -92,21 +105,29 @@ func (verifier Verifier) VerifyOffer(
 	}
 	for index, transient := range offer.Transients {
 		if err := verifier.VerifyInput(transient.AsInput(), segment); err != nil {
-			return ledgercrypto.Pedersen{}, fmt.Errorf(
+			return VerifiedOffer{}, fmt.Errorf(
 				"verify transient input %d: %w",
 				index,
 				err,
 			)
 		}
 		if err := verifier.VerifyOutput(transient.AsOutput(), segment); err != nil {
-			return ledgercrypto.Pedersen{}, fmt.Errorf(
+			return VerifiedOffer{}, fmt.Errorf(
 				"verify transient output %d: %w",
 				index,
 				err,
 			)
 		}
 	}
-	return offer.Validate(segment)
+	binding, err := offer.Validate(segment)
+	if err != nil {
+		return VerifiedOffer{}, err
+	}
+	return VerifiedOffer{
+		offer:   cloneOffer(offer),
+		segment: segment,
+		binding: binding,
+	}, nil
 }
 
 func loadBuiltInVerifier() (Verifier, error) {
