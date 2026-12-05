@@ -69,10 +69,30 @@ func (a Atom) Uint64() (uint64, bool) {
 	return binary.LittleEndian.Uint64(raw[:]), true
 }
 
+// Uint128 decodes the atom as an unsigned little-endian 128-bit integer.
+func (a Atom) Uint128() (low uint64, high uint64, ok bool) {
+	if len(a.data) > 16 {
+		return 0, 0, false
+	}
+	var raw [16]byte
+	copy(raw[:], a.data)
+	return binary.LittleEndian.Uint64(raw[:8]),
+		binary.LittleEndian.Uint64(raw[8:]),
+		true
+}
+
 // AtomFromUint64 returns the canonical atom for value.
 func AtomFromUint64(value uint64) Atom {
 	var raw [8]byte
 	binary.LittleEndian.PutUint64(raw[:], value)
+	return NewAtom(raw[:])
+}
+
+// AtomFromUint128 returns the canonical atom for an unsigned 128-bit integer.
+func AtomFromUint128(low uint64, high uint64) Atom {
+	var raw [16]byte
+	binary.LittleEndian.PutUint64(raw[:8], low)
+	binary.LittleEndian.PutUint64(raw[8:], high)
 	return NewAtom(raw[:])
 }
 
@@ -331,6 +351,19 @@ func Uint64Value(value uint64) AlignedValue {
 	)
 	if !ok {
 		panic("uint64 FAB representation must be aligned")
+	}
+	return result
+}
+
+// Uint128Value returns the canonical aligned representation of an unsigned
+// 128-bit integer.
+func Uint128Value(low uint64, high uint64) AlignedValue {
+	result, ok := NewAlignedValue(
+		NewValue(AtomFromUint128(low, high)),
+		NewAlignment(AtomSegment(BytesAlignment(16))),
+	)
+	if !ok {
+		panic("uint128 FAB representation must be aligned")
 	}
 	return result
 }
