@@ -4,12 +4,7 @@
 package proof
 
 import (
-	"errors"
 	"fmt"
-)
-
-var ErrUnsupportedCircuitArchitecture = errors.New(
-	"unsupported ledger-8 circuit architecture",
 )
 
 const (
@@ -35,13 +30,6 @@ func BuildBaseCircuitMetadata(
 func BuildCircuitMetadata(
 	architecture Architecture,
 ) (CircuitMetadata, error) {
-	if feature := unsupportedCircuitFeature(architecture); feature != "" {
-		return CircuitMetadata{}, fmt.Errorf(
-			"%w: %s",
-			ErrUnsupportedCircuitArchitecture,
-			feature,
-		)
-	}
 	rangeCheckColumns := architecture.Pow2RangeColumns
 	if rangeCheckColumns == 0 ||
 		rangeCheckColumns > maxRangeCheckColumnCount {
@@ -72,6 +60,18 @@ func BuildCircuitMetadata(
 	}
 	if architecture.Blake2b && adviceColumnCount < blake2bAdviceColumnCount {
 		adviceColumnCount = blake2bAdviceColumnCount
+	}
+	if architecture.Secp256k1 {
+		adviceColumnCount = max(
+			adviceColumnCount,
+			foreignECCColumnCount(secp256k1BaseParams()),
+		)
+	}
+	if architecture.BLS12381 {
+		adviceColumnCount = max(
+			adviceColumnCount,
+			foreignECCColumnCount(bls12381BaseParams()),
+		)
 	}
 	adviceColumns := make([]CircuitColumn, adviceColumnCount)
 	for index := range adviceColumns {
@@ -131,6 +131,49 @@ func BuildCircuitMetadata(
 			return CircuitMetadata{}, err
 		}
 	}
+	if architecture.Secp256k1 {
+		if _, err := configureForeignField(
+			&builder,
+			adviceColumns,
+			secp256k1ScalarParams(),
+		); err != nil {
+			return CircuitMetadata{}, err
+		}
+		baseConfig, err := configureForeignField(
+			&builder,
+			adviceColumns,
+			secp256k1BaseParams(),
+		)
+		if err != nil {
+			return CircuitMetadata{}, err
+		}
+		if err := configureForeignECC(
+			&builder,
+			baseConfig,
+			adviceColumns,
+			secp256k1BaseParams(),
+		); err != nil {
+			return CircuitMetadata{}, err
+		}
+	}
+	if architecture.BLS12381 {
+		baseConfig, err := configureForeignField(
+			&builder,
+			adviceColumns,
+			bls12381BaseParams(),
+		)
+		if err != nil {
+			return CircuitMetadata{}, err
+		}
+		if err := configureForeignECC(
+			&builder,
+			baseConfig,
+			adviceColumns,
+			bls12381BaseParams(),
+		); err != nil {
+			return CircuitMetadata{}, err
+		}
+	}
 	if architecture.Base64 {
 		if err := configureBase64(&builder, adviceColumns); err != nil {
 			return CircuitMetadata{}, err
@@ -165,17 +208,6 @@ func BuildCircuitMetadata(
 		}
 	}
 	return builder.Metadata()
-}
-
-func unsupportedCircuitFeature(architecture Architecture) string {
-	switch {
-	case architecture.Secp256k1:
-		return "Secp256k1"
-	case architecture.BLS12381:
-		return "BLS12381"
-	default:
-		return ""
-	}
 }
 
 func configureBaseArithmetic(

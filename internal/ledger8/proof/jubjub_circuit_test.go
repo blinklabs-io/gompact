@@ -5,7 +5,6 @@ package proof
 
 import (
 	"encoding/hex"
-	"errors"
 	"testing"
 
 	"golang.org/x/crypto/blake2b"
@@ -65,20 +64,4 @@ func TestBuildCircuitMetadataMatchesBaseHelper(t *testing.T) {
 		t.Fatalf("build base metadata: %v", err)
 	}
 	assertPinnedMetadataEqual(t, fromArchitecture, fromBase)
-}
-
-func TestBuildCircuitMetadataRejectsUnsupportedFeatures(t *testing.T) {
-	tests := []Architecture{
-		{Secp256k1: true},
-		{BLS12381: true},
-	}
-	for index, architecture := range tests {
-		architecture.Pow2RangeColumns = 1
-		if _, err := BuildCircuitMetadata(architecture); !errors.Is(
-			err,
-			ErrUnsupportedCircuitArchitecture,
-		) {
-			t.Fatalf("architecture %d: error = %v", index, err)
-		}
-	}
 }
