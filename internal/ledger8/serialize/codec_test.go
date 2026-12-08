@@ -43,10 +43,16 @@ func TestPrimitiveCodec(t *testing.T) {
 }
 
 func TestReaderRejectsMalformedValues(t *testing.T) {
-	if _, err := NewReader([]byte{2}).Bool(); !errors.Is(err, ErrInvalidEncoding) {
+	if _, err := NewReader([]byte{2}).Bool(); !errors.Is(
+		err,
+		ErrInvalidEncoding,
+	) {
 		t.Fatalf("Bool error = %v", err)
 	}
-	if _, err := NewReader([]byte{1, 2, 3}).Uint32(); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if _, err := NewReader([]byte{1, 2, 3}).Uint32(); !errors.Is(
+		err,
+		io.ErrUnexpectedEOF,
+	) {
 		t.Fatalf("Uint32 error = %v", err)
 	}
 	if err := NewReader([]byte{1}).Done(); !errors.Is(err, ErrInvalidEncoding) {
@@ -67,7 +73,10 @@ func TestTaggedCodec(t *testing.T) {
 	if !bytes.Equal(payload, []byte{1, 2}) {
 		t.Fatalf("payload = %x", payload)
 	}
-	if _, err := Untagged(encoded, "other"); !errors.Is(err, ErrInvalidEncoding) {
+	if _, err := Untagged(encoded, "other"); !errors.Is(
+		err,
+		ErrInvalidEncoding,
+	) {
 		t.Fatalf("wrong-tag error = %v", err)
 	}
 }
@@ -130,5 +139,54 @@ func TestScaleBigIntRejectsMalformedValues(t *testing.T) {
 		ErrInvalidEncoding,
 	) {
 		t.Fatalf("large ScaleBigInt error = %v", err)
+	}
+}
+
+func TestScaleUnsignedCodec(t *testing.T) {
+	for value, want := range map[uint64][]byte{
+		0:          {0x00},
+		63:         {0xfc},
+		64:         {0x01, 0x01},
+		16_383:     {0xfd, 0xff},
+		16_384:     {0x02, 0x00, 0x01, 0x00},
+		1<<30 - 1:  {0xfe, 0xff, 0xff, 0xff},
+		1 << 30:    {0x03, 0x00, 0x00, 0x00, 0x40},
+		^uint64(0): {0x13, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+	} {
+		var writer Writer
+		writer.ScaleUint64(value)
+		if got := writer.BytesValue(); !bytes.Equal(got, want) {
+			t.Errorf("ScaleUint64(%d) = %x, want %x", value, got, want)
+		}
+		reader := NewReader(want)
+		got, err := reader.ScaleUint64()
+		if err != nil || got != value {
+			t.Errorf(
+				"read ScaleUint64(%x) = %d, %v; want %d",
+				want,
+				got,
+				err,
+				value,
+			)
+		}
+	}
+
+	var writer Writer
+	writer.ScaleUint32(^uint32(0))
+	reader := NewReader(writer.BytesValue())
+	if got, err := reader.ScaleUint32(); err != nil || got != ^uint32(0) {
+		t.Fatalf("ScaleUint32 maximum = %d, %v", got, err)
+	}
+
+	writer = Writer{}
+	if err := writer.ScaleBytes([]byte{1, 2, 3}); err != nil {
+		t.Fatalf("ScaleBytes: %v", err)
+	}
+	if got := writer.BytesValue(); !bytes.Equal(got, []byte{0x0c, 1, 2, 3}) {
+		t.Fatalf("ScaleBytes = %x", got)
+	}
+	decoded, err := NewReader(writer.BytesValue()).ScaleBytes()
+	if err != nil || !bytes.Equal(decoded, []byte{1, 2, 3}) {
+		t.Fatalf("read ScaleBytes = %x, %v", decoded, err)
 	}
 }

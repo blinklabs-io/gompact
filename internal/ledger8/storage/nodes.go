@@ -112,16 +112,21 @@ func (g Graph) Encode() ([]byte, error) {
 		return nil, fmt.Errorf("%w: too many nodes", ErrInvalidGraph)
 	}
 	var writer ledgerencoding.Writer
-	writer.Uint32(uint32(len(g.nodes))) // #nosec G115 -- bounded above
+	writer.ScaleUint32(uint32(len(g.nodes))) // #nosec G115 -- bounded above
 	for _, node := range g.nodes {
 		if uint64(len(node.Children)) > math.MaxUint32 {
-			return nil, fmt.Errorf("%w: too many child indices", ErrInvalidGraph)
+			return nil, fmt.Errorf(
+				"%w: too many child indices",
+				ErrInvalidGraph,
+			)
 		}
-		writer.Uint32(uint32(len(node.Children))) // #nosec G115 -- bounded above
+		writer.ScaleUint32(
+			uint32(len(node.Children)),
+		) // #nosec G115 -- bounded above
 		for _, child := range node.Children {
-			writer.Uint64(child)
+			writer.ScaleUint64(child)
 		}
-		if err := writer.Bytes(node.Data); err != nil {
+		if err := writer.ScaleBytes(node.Data); err != nil {
 			return nil, err
 		}
 	}
@@ -131,26 +136,34 @@ func (g Graph) Encode() ([]byte, error) {
 // DecodeGraph decodes one canonical topologically sorted storage DAG.
 func DecodeGraph(data []byte) (Graph, error) {
 	reader := ledgerencoding.NewReader(data)
-	count, err := reader.Uint32()
+	count, err := reader.ScaleUint32()
 	if err != nil {
 		return Graph{}, err
 	}
-	// Every encoded node needs at least two uint32 lengths.
-	if uint64(count) > uint64(reader.Remaining()/8) { // #nosec G115 -- remaining bytes are non-negative
-		return Graph{}, fmt.Errorf("%w: node count exceeds input", ErrInvalidGraph)
+	// Every encoded node needs at least two one-byte SCALE lengths.
+	remaining := uint64(reader.Remaining()) // #nosec G115
+	if uint64(count) > remaining/2 {
+		return Graph{}, fmt.Errorf(
+			"%w: node count exceeds input",
+			ErrInvalidGraph,
+		)
 	}
-	nodes := make([]Node, 0, count)
+	nodes := make([]Node, 0, int(count)) // #nosec G115 -- bounded by input size
 	for index := range count {
-		childCount, readErr := reader.Uint32()
+		childCount, readErr := reader.ScaleUint32()
 		if readErr != nil {
 			return Graph{}, readErr
 		}
-		if uint64(childCount) > uint64(reader.Remaining()/8) { // #nosec G115 -- remaining bytes are non-negative
-			return Graph{}, fmt.Errorf("%w: child count exceeds input", ErrInvalidGraph)
+		remaining = uint64(reader.Remaining()) // #nosec G115
+		if remaining == 0 || uint64(childCount) > remaining-1 {
+			return Graph{}, fmt.Errorf(
+				"%w: child count exceeds input",
+				ErrInvalidGraph,
+			)
 		}
-		children := make([]uint64, childCount)
+		children := make([]uint64, int(childCount)) // #nosec G115
 		for childIndex := range childCount {
-			child, childErr := reader.Uint64()
+			child, childErr := reader.ScaleUint64()
 			if childErr != nil {
 				return Graph{}, childErr
 			}
@@ -164,7 +177,7 @@ func DecodeGraph(data []byte) (Graph, error) {
 			}
 			children[childIndex] = child
 		}
-		nodeData, readErr := reader.Bytes()
+		nodeData, readErr := reader.ScaleBytes()
 		if readErr != nil {
 			return Graph{}, readErr
 		}

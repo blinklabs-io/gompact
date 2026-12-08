@@ -14,6 +14,7 @@ import (
 	"github.com/blinklabs-io/gompact/internal/ledger8/coin"
 	ledgercrypto "github.com/blinklabs-io/gompact/internal/ledger8/crypto"
 	"github.com/blinklabs-io/gompact/internal/ledger8/serialize"
+	"github.com/blinklabs-io/gompact/internal/ledger8/storage"
 )
 
 const (
@@ -234,55 +235,39 @@ func decodeClaimRewardsPayload(
 }
 
 func encodeStorableLeaf(payload []byte) ([]byte, error) {
-	if uint64(len(payload)) > math.MaxUint32 {
-		return nil, fmt.Errorf(
-			"%w: payload is too large",
-			ErrInvalidClaimRewardsTransaction,
-		)
+	graph, err := storage.NewGraph([]storage.Node{{Data: payload}})
+	if err != nil {
+		return nil, claimRewardsGraphError(err)
 	}
-	result := appendScaleUint32(nil, 1)
-	result = appendScaleUint32(result, 0)
-	result = appendScaleUint32(
-		result,
-		uint32(len(payload)),
-	) // #nosec G115 -- bounded above
-	return append(result, payload...), nil
+	encoded, err := graph.Encode()
+	if err != nil {
+		return nil, claimRewardsGraphError(err)
+	}
+	return encoded, nil
 }
 
 func decodeStorableLeaf(data []byte) ([]byte, error) {
-	reader := serialize.NewReader(data)
-	nodeCount, err := readScaleUint32(reader)
+	graph, err := storage.DecodeGraph(data)
 	if err != nil {
 		return nil, claimRewardsGraphError(err)
 	}
-	if nodeCount != 1 {
+	if graph.Len() != 1 {
 		return nil, claimRewardsGraphError(fmt.Errorf(
 			"got %d nodes, want 1",
-			nodeCount,
+			graph.Len(),
 		))
 	}
-	childCount, err := readScaleUint32(reader)
-	if err != nil {
-		return nil, claimRewardsGraphError(err)
+	root, ok := graph.Root()
+	if !ok {
+		return nil, claimRewardsGraphError(storage.ErrInvalidGraph)
 	}
-	if childCount != 0 {
+	if len(root.Children) != 0 {
 		return nil, claimRewardsGraphError(fmt.Errorf(
 			"leaf has %d children",
-			childCount,
+			len(root.Children),
 		))
 	}
-	payloadLength, err := readScaleUint32(reader)
-	if err != nil {
-		return nil, claimRewardsGraphError(err)
-	}
-	payload, err := reader.Fixed(uint64(payloadLength))
-	if err != nil {
-		return nil, claimRewardsGraphError(err)
-	}
-	if err := reader.Done(); err != nil {
-		return nil, claimRewardsGraphError(err)
-	}
-	return append([]byte(nil), payload...), nil
+	return root.Data, nil
 }
 
 func readScaleUint64(reader *serialize.Reader) (uint64, error) {

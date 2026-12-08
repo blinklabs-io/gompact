@@ -5,6 +5,7 @@ package impact
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"strconv"
 	"testing"
@@ -12,28 +13,22 @@ import (
 	"github.com/blinklabs-io/gompact/internal/ledger8/fab"
 )
 
+// Golden encodings are tagged Serializable outputs from midnight-ledger
+// e9107686ad4ca0d4d4a2ad88715a81465c84f8ba.
 func TestOpCodecGoldenNoop(t *testing.T) {
 	op := Op{Code: OpNoop, N: 0x12345678}
-	want := []byte("midnight:impact-op[v1]:")
-	want = append(want,
-		0x01, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00,
-		0x05, 0x00, 0x00, 0x00,
-		0x00, 0x78, 0x56, 0x34, 0x12,
+	want := decodeHex(
+		t,
+		"6d69646e696768743a696d706163742d6f705b76315d3a04001400e259d148",
 	)
 	assertOpRoundTrip(t, op, want)
 }
 
 func TestOpCodecGoldenPushCell(t *testing.T) {
 	op := Op{Code: OpPush, Value: Cell(fab.Uint8Value(1))}
-	want := []byte("midnight:impact-op[v1]:")
-	want = append(want,
-		0x02, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00,
-		0x02, 0x00, 0x00, 0x00, 0x01, 0x01,
-		0x01, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x03, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x01,
+	want := decodeHex(
+		t,
+		"6d69646e696768743a696d706163742d6f705b76315d3a080008010104000c0f0001",
 	)
 	assertOpRoundTrip(t, op, want)
 }
@@ -70,14 +65,25 @@ func TestOpCodecRejectsFieldAliasInCheckedState(t *testing.T) {
 
 func TestOpCodecGoldenPushEmptyMap(t *testing.T) {
 	op := Op{Code: OpPush, Storage: true, Value: EmptyMap()}
-	want := []byte("midnight:impact-op[v1]:")
-	want = append(want,
-		0x02, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00,
-		0x01, 0x00, 0x00, 0x00, 0x00,
-		0x01, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x03, 0x00, 0x00, 0x00, 0x0f, 0x01, 0x02,
+	want := decodeHex(
+		t,
+		"6d69646e696768743a696d706163742d6f705b76315d3a0800040004000c0f0102",
+	)
+	assertOpRoundTrip(t, op, want)
+}
+
+func TestOpCodecGoldenPushArray(t *testing.T) {
+	op := Op{
+		Code:    OpPush,
+		Storage: true,
+		Value: StateValue{
+			kind:  StateArray,
+			array: []StateValue{Null(), Null(), Null()},
+		},
+	}
+	want := decodeHex(
+		t,
+		"6d69646e696768743a696d706163742d6f705b76315d3a140004000400080104400004040000000000000000000000000008020808000808040c040c0c0f0103",
 	)
 	assertOpRoundTrip(t, op, want)
 }
@@ -91,7 +97,9 @@ func TestOpCodecPushArray(t *testing.T) {
 			Cell(fab.Uint64Value(0)),
 		},
 	}
-	encoded, err := EncodeTaggedOp(Op{Code: OpPush, Storage: true, Value: array})
+	encoded, err := EncodeTaggedOp(
+		Op{Code: OpPush, Storage: true, Value: array},
+	)
 	if err != nil {
 		t.Fatalf("EncodeTaggedOp: %v", err)
 	}
@@ -125,7 +133,8 @@ func TestOpCodecPushBlankBoundedMerkleTree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeTaggedOp: %v", err)
 	}
-	if decoded.Value.kind != StateBoundedMerkleTree || decoded.Value.treeHeight != 8 {
+	if decoded.Value.kind != StateBoundedMerkleTree ||
+		decoded.Value.treeHeight != 8 {
 		t.Fatalf("decoded tree = %+v", decoded.Value)
 	}
 }
@@ -162,7 +171,9 @@ func TestOpCodecPushPopulatedMap(t *testing.T) {
 		t.Fatalf("MapInsert null: %v", err)
 	}
 
-	encoded, err := EncodeTaggedOp(Op{Code: OpPush, Storage: true, Value: value})
+	encoded, err := EncodeTaggedOp(
+		Op{Code: OpPush, Storage: true, Value: value},
+	)
 	if err != nil {
 		t.Fatalf("EncodeTaggedOp: %v", err)
 	}
@@ -284,6 +295,15 @@ func assertOpRoundTrip(t *testing.T, op Op, want []byte) {
 	if !bytes.Equal(reencoded, want) {
 		t.Fatalf("re-encoded = %x, want %x", reencoded, want)
 	}
+}
+
+func decodeHex(t *testing.T, value string) []byte {
+	t.Helper()
+	decoded, err := hex.DecodeString(value)
+	if err != nil {
+		t.Fatalf("decode vector: %v", err)
+	}
+	return decoded
 }
 
 func FuzzTaggedOpCodec(f *testing.F) {

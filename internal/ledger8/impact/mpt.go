@@ -46,9 +46,9 @@ func encodeMPTObjects(valueObjects []*storage.Object) (*storage.Object, error) {
 		leaf := mptLeafObject(valueObjects[1])
 		var writer ledgerencoding.Writer
 		writer.Uint8(mptExtension)
-		writer.Uint64(1)
+		writer.ScaleUint64(1)
 		writer.Uint8(1)
-		if err := writer.Bytes([]byte{0x10}); err != nil {
+		if err := writer.ScaleBytes([]byte{0x10}); err != nil {
 			return nil, err
 		}
 		child = storage.NewObject(writer.BytesValue(), leaf)
@@ -62,20 +62,20 @@ func encodeMPTObjects(valueObjects []*storage.Object) (*storage.Object, error) {
 		}
 		var writer ledgerencoding.Writer
 		writer.Uint8(mptBranch)
-		writer.Uint64(uint64(len(valueObjects) - 1)) // #nosec G115 -- array length is at most 16
+		writer.ScaleUint64(uint64(len(valueObjects) - 1)) // #nosec G115 -- array length is at most 16
 		child = storage.NewObject(writer.BytesValue(), children...)
 	}
 
 	var writer ledgerencoding.Writer
 	writer.Uint8(mptMidBranchLeaf)
-	writer.Uint64(uint64(len(valueObjects)))
+	writer.ScaleUint64(uint64(len(valueObjects)))
 	return storage.NewObject(writer.BytesValue(), valueObjects[0], child), nil
 }
 
 func mptLeafObject(value *storage.Object) *storage.Object {
 	var writer ledgerencoding.Writer
 	writer.Uint8(mptLeaf)
-	writer.Uint64(1)
+	writer.ScaleUint64(1)
 	return storage.NewObject(writer.BytesValue(), value)
 }
 
@@ -107,13 +107,20 @@ func buildMPT(entries []mptBuildEntry) (*storage.Object, error) {
 	if common > 0 {
 		stripped := make([]mptBuildEntry, len(entries))
 		for i, entry := range entries {
-			stripped[i] = mptBuildEntry{path: entry.path[common:], value: entry.value}
+			stripped[i] = mptBuildEntry{
+				path:  entry.path[common:],
+				value: entry.value,
+			}
 		}
 		child, err := buildMPT(stripped)
 		if err != nil {
 			return nil, err
 		}
-		return mptExtensionObject(entries[0].path[:common], child, uint64(len(entries)))
+		return mptExtensionObject(
+			entries[0].path[:common],
+			child,
+			uint64(len(entries)),
+		)
 	}
 
 	var atRoot *storage.Object
@@ -121,19 +128,30 @@ func buildMPT(entries []mptBuildEntry) (*storage.Object, error) {
 	for _, entry := range entries {
 		if len(entry.path) == 0 {
 			if atRoot != nil {
-				return nil, fmt.Errorf("%w: duplicate MPT path", ErrInvalidOperationEncoding)
+				return nil, fmt.Errorf(
+					"%w: duplicate MPT path",
+					ErrInvalidOperationEncoding,
+				)
 			}
 			atRoot = entry.value
 			continue
 		}
 		nibble := entry.path[0]
 		if nibble >= 16 {
-			return nil, fmt.Errorf("%w: MPT nibble %d", ErrInvalidOperationEncoding, nibble)
+			return nil, fmt.Errorf(
+				"%w: MPT nibble %d",
+				ErrInvalidOperationEncoding,
+				nibble,
+			)
 		}
-		groups[nibble] = append(groups[nibble], mptBuildEntry{ // #nosec G602 -- nibble is checked above
-			path:  entry.path[1:],
-			value: entry.value,
-		})
+		group := groups[nibble]  // #nosec G602 -- nibble is checked above
+		groups[nibble] = append( // #nosec G602 -- nibble is checked above
+			group,
+			mptBuildEntry{ // #nosec G602 -- nibble is checked above
+				path:  entry.path[1:],
+				value: entry.value,
+			},
+		)
 	}
 
 	empty := storage.NewObject([]byte{mptEmpty})
@@ -178,7 +196,7 @@ func buildMPT(entries []mptBuildEntry) (*storage.Object, error) {
 	} else {
 		var writer ledgerencoding.Writer
 		writer.Uint8(mptBranch)
-		writer.Uint64(uint64(len(entries) - boolInt(atRoot != nil))) // #nosec G115 -- int cannot exceed uint64
+		writer.ScaleUint64(uint64(len(entries) - boolInt(atRoot != nil))) // #nosec G115 -- int cannot exceed uint64
 		child = storage.NewObject(writer.BytesValue(), children...)
 	}
 	if atRoot == nil {
@@ -186,7 +204,7 @@ func buildMPT(entries []mptBuildEntry) (*storage.Object, error) {
 	}
 	var writer ledgerencoding.Writer
 	writer.Uint8(mptMidBranchLeaf)
-	writer.Uint64(uint64(len(entries)))
+	writer.ScaleUint64(uint64(len(entries)))
 	return storage.NewObject(writer.BytesValue(), atRoot, child), nil
 }
 
@@ -196,12 +214,20 @@ func mptExtensionObject(
 	size uint64,
 ) (*storage.Object, error) {
 	if len(path) == 0 || len(path) > 255 {
-		return nil, fmt.Errorf("%w: MPT extension length %d", ErrInvalidOperationEncoding, len(path))
+		return nil, fmt.Errorf(
+			"%w: MPT extension length %d",
+			ErrInvalidOperationEncoding,
+			len(path),
+		)
 	}
 	compressed := make([]byte, (len(path)+1)/2)
 	for i, nibble := range path {
 		if nibble >= 16 {
-			return nil, fmt.Errorf("%w: MPT nibble %d", ErrInvalidOperationEncoding, nibble)
+			return nil, fmt.Errorf(
+				"%w: MPT nibble %d",
+				ErrInvalidOperationEncoding,
+				nibble,
+			)
 		}
 		if i%2 == 0 {
 			compressed[i/2] = nibble << 4
@@ -211,9 +237,9 @@ func mptExtensionObject(
 	}
 	var writer ledgerencoding.Writer
 	writer.Uint8(mptExtension)
-	writer.Uint64(size)
+	writer.ScaleUint64(size)
 	writer.Uint8(uint8(len(path))) // #nosec G115 -- bounded above
-	if err := writer.Bytes(compressed); err != nil {
+	if err := writer.ScaleBytes(compressed); err != nil {
 		return nil, err
 	}
 	return storage.NewObject(writer.BytesValue(), child), nil
@@ -242,7 +268,10 @@ func encodeMapTrie(entries []MapEntry) (*storage.Object, error) {
 		}
 		hash := sha256.Sum256(key)
 		if seen[hash] {
-			return nil, fmt.Errorf("%w: duplicate map key hash", ErrInvalidOperationEncoding)
+			return nil, fmt.Errorf(
+				"%w: duplicate map key hash",
+				ErrInvalidOperationEncoding,
+			)
 		}
 		seen[hash] = true
 		path := make([]byte, 0, sha256.Size*2)
@@ -284,7 +313,11 @@ func decodeArrayTrie(
 		return nil, err
 	}
 	if len(entries) > maxArrayLength {
-		return nil, fmt.Errorf("array length %d exceeds %d", len(entries), maxArrayLength)
+		return nil, fmt.Errorf(
+			"array length %d exceeds %d",
+			len(entries),
+			maxArrayLength,
+		)
 	}
 	values := make([]StateValue, len(entries))
 	seen := make([]bool, len(entries))
@@ -427,7 +460,11 @@ func walkMPT[T any](
 	defer delete(active, index)
 	node, ok := graph.Node(index)
 	if !ok {
-		return 0, fmt.Errorf("%w: missing MPT node %d", ErrInvalidOperationEncoding, index)
+		return 0, fmt.Errorf(
+			"%w: missing MPT node %d",
+			ErrInvalidOperationEncoding,
+			index,
+		)
 	}
 	reader := ledgerencoding.NewReader(node.Data)
 	kind, err := reader.Uint8()
@@ -437,36 +474,49 @@ func walkMPT[T any](
 	switch kind {
 	case mptEmpty:
 		if len(node.Children) != 0 {
-			return 0, fmt.Errorf("%w: empty MPT node has children", ErrInvalidOperationEncoding)
+			return 0, fmt.Errorf(
+				"%w: empty MPT node has children",
+				ErrInvalidOperationEncoding,
+			)
 		}
 		if err := reader.Done(); err != nil {
 			return 0, err
 		}
 		return 0, nil
 	case mptLeaf:
-		annotation, readErr := reader.Uint64()
+		annotation, readErr := reader.ScaleUint64()
 		if readErr != nil {
 			return 0, readErr
 		}
 		if annotation != 1 || len(node.Children) != 1 {
-			return 0, fmt.Errorf("%w: invalid MPT leaf", ErrInvalidOperationEncoding)
+			return 0, fmt.Errorf(
+				"%w: invalid MPT leaf",
+				ErrInvalidOperationEncoding,
+			)
 		}
 		value, decodeErr := decodeValue(graph, node.Children[0])
 		if decodeErr != nil {
 			return 0, decodeErr
 		}
-		*entries = append(*entries, mptEntry[T]{path: append([]byte(nil), path...), value: value})
+		*entries = append(
+			*entries,
+			mptEntry[T]{path: append([]byte(nil), path...), value: value},
+		)
 		if err := reader.Done(); err != nil {
 			return 0, err
 		}
 		return 1, nil
 	case mptBranch:
-		annotation, readErr := reader.Uint64()
+		annotation, readErr := reader.ScaleUint64()
 		if readErr != nil {
 			return 0, readErr
 		}
 		if len(node.Children) != 16 {
-			return 0, fmt.Errorf("%w: MPT branch has %d children", ErrInvalidOperationEncoding, len(node.Children))
+			return 0, fmt.Errorf(
+				"%w: MPT branch has %d children",
+				ErrInvalidOperationEncoding,
+				len(node.Children),
+			)
 		}
 		var size uint64
 		var nonEmpty int
@@ -489,14 +539,17 @@ func walkMPT[T any](
 			size += childSize
 		}
 		if annotation != size || nonEmpty < 2 {
-			return 0, fmt.Errorf("%w: invalid MPT branch annotation", ErrInvalidOperationEncoding)
+			return 0, fmt.Errorf(
+				"%w: invalid MPT branch annotation",
+				ErrInvalidOperationEncoding,
+			)
 		}
 		if err := reader.Done(); err != nil {
 			return 0, err
 		}
 		return size, nil
 	case mptExtension:
-		annotation, readErr := reader.Uint64()
+		annotation, readErr := reader.ScaleUint64()
 		if readErr != nil {
 			return 0, readErr
 		}
@@ -504,12 +557,16 @@ func walkMPT[T any](
 		if readErr != nil {
 			return 0, readErr
 		}
-		compressed, readErr := reader.Bytes()
+		compressed, readErr := reader.ScaleBytes()
 		if readErr != nil {
 			return 0, readErr
 		}
-		if pathLength == 0 || len(compressed) != (int(pathLength)+1)/2 || len(node.Children) != 1 {
-			return 0, fmt.Errorf("%w: invalid MPT extension", ErrInvalidOperationEncoding)
+		if pathLength == 0 || len(compressed) != (int(pathLength)+1)/2 ||
+			len(node.Children) != 1 {
+			return 0, fmt.Errorf(
+				"%w: invalid MPT extension",
+				ErrInvalidOperationEncoding,
+			)
 		}
 		extension := make([]byte, pathLength)
 		for i := range pathLength {
@@ -520,7 +577,10 @@ func walkMPT[T any](
 			}
 		}
 		if pathLength%2 == 1 && compressed[len(compressed)-1]&0x0f != 0 {
-			return 0, fmt.Errorf("%w: non-canonical MPT extension padding", ErrInvalidOperationEncoding)
+			return 0, fmt.Errorf(
+				"%w: non-canonical MPT extension padding",
+				ErrInvalidOperationEncoding,
+			)
 		}
 		childPath := append(append([]byte(nil), path...), extension...)
 		size, childErr := walkMPT(
@@ -535,25 +595,34 @@ func walkMPT[T any](
 			return 0, childErr
 		}
 		if annotation != size {
-			return 0, fmt.Errorf("%w: invalid MPT extension annotation", ErrInvalidOperationEncoding)
+			return 0, fmt.Errorf(
+				"%w: invalid MPT extension annotation",
+				ErrInvalidOperationEncoding,
+			)
 		}
 		if err := reader.Done(); err != nil {
 			return 0, err
 		}
 		return size, nil
 	case mptMidBranchLeaf:
-		annotation, readErr := reader.Uint64()
+		annotation, readErr := reader.ScaleUint64()
 		if readErr != nil {
 			return 0, readErr
 		}
 		if len(node.Children) != 2 {
-			return 0, fmt.Errorf("%w: invalid mid-branch leaf", ErrInvalidOperationEncoding)
+			return 0, fmt.Errorf(
+				"%w: invalid mid-branch leaf",
+				ErrInvalidOperationEncoding,
+			)
 		}
 		value, decodeErr := decodeValue(graph, node.Children[0])
 		if decodeErr != nil {
 			return 0, decodeErr
 		}
-		*entries = append(*entries, mptEntry[T]{path: append([]byte(nil), path...), value: value})
+		*entries = append(
+			*entries,
+			mptEntry[T]{path: append([]byte(nil), path...), value: value},
+		)
 		childSize, childErr := walkMPT(
 			graph,
 			node.Children[1],
@@ -566,21 +635,32 @@ func walkMPT[T any](
 			return 0, childErr
 		}
 		if annotation != childSize+1 {
-			return 0, fmt.Errorf("%w: invalid mid-branch annotation", ErrInvalidOperationEncoding)
+			return 0, fmt.Errorf(
+				"%w: invalid mid-branch annotation",
+				ErrInvalidOperationEncoding,
+			)
 		}
 		if err := reader.Done(); err != nil {
 			return 0, err
 		}
 		return childSize + 1, nil
 	default:
-		return 0, fmt.Errorf("%w: MPT node kind %d", ErrInvalidOperationEncoding, kind)
+		return 0, fmt.Errorf(
+			"%w: MPT node kind %d",
+			ErrInvalidOperationEncoding,
+			kind,
+		)
 	}
 }
 
 func decodeStateNode(graph storage.Graph, index uint64) (StateValue, error) {
 	node, ok := graph.Node(index)
 	if !ok {
-		return StateValue{}, fmt.Errorf("%w: missing state node %d", ErrInvalidOperationEncoding, index)
+		return StateValue{}, fmt.Errorf(
+			"%w: missing state node %d",
+			ErrInvalidOperationEncoding,
+			index,
+		)
 	}
 	reader := ledgerencoding.NewReader(node.Data)
 	value, childOffset, err := decodeState(reader, graph, node.Children, 0)
@@ -591,7 +671,10 @@ func decodeStateNode(graph storage.Graph, index uint64) (StateValue, error) {
 		return StateValue{}, err
 	}
 	if childOffset != len(node.Children) {
-		return StateValue{}, fmt.Errorf("%w: unused state children", ErrInvalidOperationEncoding)
+		return StateValue{}, fmt.Errorf(
+			"%w: unused state children",
+			ErrInvalidOperationEncoding,
+		)
 	}
 	return value, nil
 }

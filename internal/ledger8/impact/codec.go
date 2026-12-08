@@ -15,7 +15,9 @@ import (
 
 const opTag = "impact-op[v1]"
 
-var ErrInvalidOperationEncoding = errors.New("invalid Impact operation encoding")
+var ErrInvalidOperationEncoding = errors.New(
+	"invalid Impact operation encoding",
+)
 
 // EncodeTaggedOp returns the canonical tagged ledger-8 encoding of op.
 func EncodeTaggedOp(op Op) ([]byte, error) {
@@ -66,7 +68,7 @@ func encodeOpGraph(op Op) (storage.Graph, error) {
 	children := make([]*storage.Object, 0)
 	switch op.Code {
 	case OpNoop:
-		writer.Uint32(op.N)
+		writer.ScaleUint32(op.N)
 	case OpLt, OpEq, OpType, OpSize, OpNew, OpAnd, OpOr, OpNeg, OpLog,
 		OpRoot, OpPop, OpAdd, OpSub, OpMember, OpCkpt:
 	case OpPopeq:
@@ -77,7 +79,7 @@ func encodeOpGraph(op Op) (storage.Graph, error) {
 		}
 		writer.Fixed(encoded)
 	case OpAddi, OpSubi:
-		writer.Uint32(op.Immediate)
+		writer.ScaleUint32(op.Immediate)
 	case OpPush:
 		writer.Bool(op.Storage)
 		if err := validatePushState(op.Value); err != nil {
@@ -93,7 +95,7 @@ func encodeOpGraph(op Op) (storage.Graph, error) {
 		if op.Code == OpConcat {
 			writer.Bool(op.Cached)
 		}
-		writer.Uint32(op.N)
+		writer.ScaleUint32(op.N)
 	case OpRem:
 		writer.Bool(op.Cached)
 	case OpDup, OpSwap, OpIns:
@@ -116,7 +118,9 @@ func encodeOpGraph(op Op) (storage.Graph, error) {
 			op.Code,
 		)
 	}
-	return storage.BuildGraph(storage.NewObject(writer.BytesValue(), children...))
+	return storage.BuildGraph(
+		storage.NewObject(writer.BytesValue(), children...),
+	)
 }
 
 func decodeOpGraph(graph storage.Graph) (Op, error) {
@@ -133,7 +137,7 @@ func decodeOpGraph(graph storage.Graph) (Op, error) {
 	childOffset := 0
 	switch op.Code {
 	case OpNoop:
-		op.N, err = reader.Uint32()
+		op.N, err = reader.ScaleUint32()
 	case OpLt, OpEq, OpType, OpSize, OpNew, OpAnd, OpOr, OpNeg, OpLog,
 		OpRoot, OpPop, OpAdd, OpSub, OpMember, OpCkpt:
 	case OpPopeq:
@@ -142,18 +146,23 @@ func decodeOpGraph(graph storage.Graph) (Op, error) {
 			op.Result, err = fab.DecodeAlignedValue(reader.Rest())
 		}
 	case OpAddi, OpSubi:
-		op.Immediate, err = reader.Uint32()
+		op.Immediate, err = reader.ScaleUint32()
 	case OpPush:
 		op.Storage, err = reader.Bool()
 		if err == nil {
-			op.Value, childOffset, err = decodeState(reader, graph, root.Children, childOffset)
+			op.Value, childOffset, err = decodeState(
+				reader,
+				graph,
+				root.Children,
+				childOffset,
+			)
 		}
 	case OpBranch, OpJmp, OpConcat:
 		if op.Code == OpConcat {
 			op.Cached, err = reader.Bool()
 		}
 		if err == nil {
-			op.N, err = reader.Uint32()
+			op.N, err = reader.ScaleUint32()
 		}
 	case OpRem:
 		op.Cached, err = reader.Bool()
@@ -275,7 +284,10 @@ func decodeKeyTrie(graph storage.Graph, root uint64) ([]Key, error) {
 func decodeKeyNode(graph storage.Graph, index uint64) (Key, error) {
 	node, ok := graph.Node(index)
 	if !ok || len(node.Children) != 0 {
-		return Key{}, fmt.Errorf("%w: invalid path-key node", ErrInvalidOperationEncoding)
+		return Key{}, fmt.Errorf(
+			"%w: invalid path-key node",
+			ErrInvalidOperationEncoding,
+		)
 	}
 	reader := ledgerencoding.NewReader(node.Data)
 	kind, err := reader.Uint8()
@@ -299,7 +311,11 @@ func decodeKeyNode(graph storage.Graph, index uint64) (Key, error) {
 	case KeyStack:
 		key = StackKey()
 	default:
-		return Key{}, fmt.Errorf("%w: key kind %d", ErrInvalidOperationEncoding, kind)
+		return Key{}, fmt.Errorf(
+			"%w: key kind %d",
+			ErrInvalidOperationEncoding,
+			kind,
+		)
 	}
 	if err := reader.Done(); err != nil {
 		return Key{}, err
@@ -346,7 +362,9 @@ func encodeState(value StateValue) ([]byte, []*storage.Object, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return writer.BytesValue(), []*storage.Object{storage.NewObject(encoded)}, nil
+		return writer.BytesValue(), []*storage.Object{
+			storage.NewObject(encoded),
+		}, nil
 	case StateMap:
 		trie, err := encodeMapTrie(value.mapEntries)
 		if err != nil {
@@ -424,7 +442,10 @@ func decodeState(
 		if decodeErr != nil {
 			return StateValue{}, childOffset, decodeErr
 		}
-		return StateValue{kind: StateMap, mapEntries: entries}, childOffset + 1, nil
+		return StateValue{
+			kind:       StateMap,
+			mapEntries: entries,
+		}, childOffset + 1, nil
 	case StateArray:
 		if childOffset >= len(children) {
 			return StateValue{}, childOffset, fmt.Errorf(

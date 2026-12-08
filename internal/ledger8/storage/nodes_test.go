@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"errors"
 	"testing"
+
+	ledgerencoding "github.com/blinklabs-io/gompact/internal/ledger8/serialize"
 )
 
 func TestGraphCodecGolden(t *testing.T) {
@@ -18,12 +20,12 @@ func TestGraphCodecGolden(t *testing.T) {
 		t.Fatalf("NewGraph: %v", err)
 	}
 	want := []byte{
-		0x02, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00,
-		0x02, 0x00, 0x00, 0x00, 0x01, 0x02,
-		0x01, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x01, 0x00, 0x00, 0x00, 0xff,
+		0x08,
+		0x00,
+		0x08, 0x01, 0x02,
+		0x04,
+		0x00,
+		0x04, 0xff,
 	}
 	encoded, err := graph.Encode()
 	if err != nil {
@@ -52,10 +54,10 @@ func TestGraphRejectsInvalidChildren(t *testing.T) {
 	}
 
 	encoded := []byte{
-		0x01, 0x00, 0x00, 0x00,
-		0x01, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00,
+		0x04,
+		0x04,
+		0x00,
+		0x00,
 	}
 	_, err = DecodeGraph(encoded)
 	if !errors.Is(err, ErrInvalidGraph) {
@@ -63,10 +65,20 @@ func TestGraphRejectsInvalidChildren(t *testing.T) {
 	}
 }
 
+func TestGraphRejectsNonCanonicalScale(t *testing.T) {
+	// The two-byte form encodes one node, which must use the one-byte form.
+	_, err := DecodeGraph([]byte{0x05, 0x00, 0x00, 0x00})
+	if !errors.Is(err, ledgerencoding.ErrInvalidEncoding) {
+		t.Fatalf("DecodeGraph error = %v", err)
+	}
+}
+
 func TestGraphSnapshotsInputsAndOutputs(t *testing.T) {
 	children := []uint64{0}
 	data := []byte{3}
-	graph, err := NewGraph([]Node{{Data: []byte{1}}, {Children: children, Data: data}})
+	graph, err := NewGraph(
+		[]Node{{Data: []byte{1}}, {Children: children, Data: data}},
+	)
 	if err != nil {
 		t.Fatalf("NewGraph: %v", err)
 	}
@@ -106,9 +118,9 @@ func TestBuilder(t *testing.T) {
 
 func FuzzGraphCodec(f *testing.F) {
 	f.Add([]byte{
-		0x01, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00,
+		0x04,
+		0x00,
+		0x00,
 	})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		graph, err := DecodeGraph(data)
