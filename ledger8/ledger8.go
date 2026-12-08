@@ -62,6 +62,7 @@ type (
 	Signature                       = ledgercrypto.Signature
 	ClaimRewardsTransaction         = ledger.ClaimRewardsTransaction
 	VerifiedClaimRewardsTransaction = ledger.VerifiedClaimRewardsTransaction
+	OutsideTimeToDismissError       = ledger.OutsideTimeToDismissError
 
 	SystemTransaction                          = ledger.SystemTransaction
 	OverwriteParametersSystemTransaction       = ledger.OverwriteParametersSystemTransaction
@@ -112,6 +113,9 @@ var (
 	ErrClaimRewardsSignatureVerification      = ledger.ErrClaimRewardsSignatureVerification
 	ErrUnverifiedClaimRewardsTransaction      = ledger.ErrUnverifiedClaimRewardsTransaction
 	ErrClaimRewardsTooSmall                   = ledger.ErrClaimRewardsTooSmall
+	ErrOutsideTimeToDismiss                   = ledger.ErrOutsideTimeToDismiss
+	ErrTransactionBlockLimitExceeded          = ledger.ErrTransactionBlockLimitExceeded
+	ErrInvalidTransactionCostModel            = ledger.ErrInvalidTransactionCostModel
 	ErrInvalidNightAddressBalances            = ledger.ErrInvalidNightAddressBalances
 	ErrInsufficientNightAddressBalance        = ledger.ErrInsufficientNightAddressBalance
 	ErrInvalidUTXOState                       = ledger.ErrInvalidUTXOState

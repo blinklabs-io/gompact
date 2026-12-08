@@ -4,11 +4,25 @@
 package ledger
 
 import (
+	"errors"
+	"fmt"
 	"math/big"
 	"math/bits"
 
 	"github.com/blinklabs-io/gompact/internal/ledger8/coin"
 	"github.com/blinklabs-io/gompact/internal/ledger8/impact"
+)
+
+var (
+	ErrOutsideTimeToDismiss = errors.New(
+		"ledger-8 transaction exceeds its time to dismiss",
+	)
+	ErrTransactionBlockLimitExceeded = errors.New(
+		"ledger-8 transaction exceeds a block resource limit",
+	)
+	ErrInvalidTransactionCostModel = errors.New(
+		"invalid ledger-8 transaction cost model",
+	)
 )
 
 const (
@@ -36,12 +50,62 @@ var (
 	)
 )
 
+// OutsideTimeToDismissError reports the resource time and size limit that
+// rejected a ledger-8 transaction cost calculation.
+type OutsideTimeToDismissError struct {
+	TimeToDismiss        impact.CostDuration
+	AllowedTimeToDismiss impact.CostDuration
+	Size                 uint64
+}
+
+func (err OutsideTimeToDismissError) Error() string {
+	return fmt.Sprintf(
+		"%v: transaction takes %d ps, size %d permits %d ps",
+		ErrOutsideTimeToDismiss,
+		err.TimeToDismiss,
+		err.Size,
+		err.AllowedTimeToDismiss,
+	)
+}
+
+// Unwrap returns the shared time-to-dismiss sentinel.
+func (err OutsideTimeToDismissError) Unwrap() error {
+	return ErrOutsideTimeToDismiss
+}
+
+// Cost returns this transaction variant's ledger-8 synthetic resource cost.
+func (transaction ClaimRewardsTransaction) Cost(
+	parameters LedgerParameters,
+	enforceTimeToDismiss bool,
+) (SyntheticCost, error) {
+	return claimRewardsCost(parameters, enforceTimeToDismiss)
+}
+
+// Fees returns this transaction variant's ledger-8 DUST fee in SPECKs.
+func (transaction ClaimRewardsTransaction) Fees(
+	parameters LedgerParameters,
+	enforceTimeToDismiss bool,
+) (coin.Amount, error) {
+	cost, err := transaction.Cost(parameters, enforceTimeToDismiss)
+	if err != nil {
+		return coin.Amount{}, err
+	}
+	normalized, ok := normalizeClaimCost(cost, parameters.Limits.BlockLimits)
+	if !ok {
+		return coin.Amount{}, ErrTransactionBlockLimitExceeded
+	}
+	return fixedPointAtomicUnits(
+		claimOverallCost(parameters.FeePrices, normalized),
+		specksPerDust,
+	), nil
+}
+
 // MinimumClaimableRewards returns the active ledger-8 minimum block-reward
 // claim in atomic NIGHT units (STARs).
 func (parameters LedgerParameters) MinimumClaimableRewards() coin.Amount {
-	cost, valid := claimRewardsCost(parameters)
+	cost, err := claimRewardsCost(parameters, true)
 	var realDustFee *big.Int
-	if valid {
+	if err == nil {
 		normalized, ok := normalizeClaimCost(
 			cost,
 			parameters.Limits.BlockLimits,
@@ -79,7 +143,8 @@ type claimNormalizedCost struct {
 
 func claimRewardsCost(
 	parameters LedgerParameters,
-) (SyntheticCost, bool) {
+	enforceTimeToDismiss bool,
+) (SyntheticCost, error) {
 	model := parameters.CostModel
 	validation := model.BaselineCost
 	validation.ComputeTime = claimDurationAdd(
@@ -87,7 +152,10 @@ func claimRewardsCost(
 		model.RuntimeCostModel.SignatureVerifyConstant,
 	)
 	if model.ParallelismFactor == 0 {
-		return SyntheticCost{}, false
+		return SyntheticCost{}, fmt.Errorf(
+			"%w: parallelism factor is zero",
+			ErrInvalidTransactionCostModel,
+		)
 	}
 	validation.ComputeTime = impact.CostDuration(
 		claimCeilDivide(
@@ -116,7 +184,14 @@ func claimRewardsCost(
 		uint64(costToDismiss.ReadTime),
 		uint64(costToDismiss.ComputeTime),
 	)
-	return cost, actual <= allowed
+	if enforceTimeToDismiss && actual > allowed {
+		return SyntheticCost{}, OutsideTimeToDismissError{
+			TimeToDismiss:        impact.CostDuration(actual),
+			AllowedTimeToDismiss: impact.CostDuration(allowed),
+			Size:                 claimRewardsEstimatedSize,
+		}
+	}
+	return cost, nil
 }
 
 func claimRewardsApplicationCost(model TransactionCostModel) RunningCost {

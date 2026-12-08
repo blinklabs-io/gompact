@@ -118,6 +118,21 @@ func TestDownstreamClaimRewardsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode claim rewards transaction: %v", err)
 	}
+	parameters := ledger8.InitialLedgerParameters()
+	cost, err := transaction.Cost(parameters, true)
+	if err != nil {
+		t.Fatalf("cost claim rewards transaction: %v", err)
+	}
+	if cost.ComputeTime != 1_244_858_286 || cost.ReadTime != 1_105_000_000 {
+		t.Fatalf("claim rewards cost = %#v", cost)
+	}
+	fees, err := transaction.Fees(parameters, true)
+	if err != nil {
+		t.Fatalf("fee claim rewards transaction: %v", err)
+	}
+	if fees != ledger8.AmountFromUint64(140_768_582_860_001) {
+		t.Fatalf("claim rewards fees = %#v", fees)
+	}
 	if _, err := ledger8.VerifyClaimRewardsTransaction(
 		transaction,
 		"other",
@@ -129,7 +144,7 @@ func TestDownstreamClaimRewardsAPI(t *testing.T) {
 		t.Fatalf("verify claim rewards transaction: %v", err)
 	}
 	state := ledger8.NewSystemTransactionState(
-		ledger8.InitialLedgerParameters(),
+		parameters,
 		ledger8.Amount{},
 		ledger8.Amount{},
 		ledger8.Amount{},
