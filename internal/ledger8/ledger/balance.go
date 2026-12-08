@@ -60,8 +60,11 @@ func (balance *BalanceAccumulator) ApplyAmount(
 	amount coin.Amount,
 	operation BalanceOperation,
 ) error {
-	if balance == nil || !balance.initialized || balance.values == nil {
+	if balance == nil {
 		return ErrInvalidBalanceAccumulator
+	}
+	if err := balance.validate(); err != nil {
+		return err
 	}
 	if amount.High > math.MaxInt64 {
 		return fmt.Errorf(
@@ -137,7 +140,10 @@ func (balance *BalanceAccumulator) Value(
 
 // IsBalanced reports whether every accumulated token and segment equals zero.
 func (balance *BalanceAccumulator) IsBalanced() bool {
-	if balance == nil || !balance.initialized || balance.values == nil {
+	if balance == nil {
+		return false
+	}
+	if balance.validate() != nil {
 		return false
 	}
 	for _, value := range balance.values {
@@ -146,4 +152,31 @@ func (balance *BalanceAccumulator) IsBalanced() bool {
 		}
 	}
 	return true
+}
+
+func (balance *BalanceAccumulator) validate() error {
+	if balance == nil || !balance.initialized || balance.values == nil {
+		return ErrInvalidBalanceAccumulator
+	}
+	return nil
+}
+
+func (balance *BalanceAccumulator) applyBatch(
+	apply func(*BalanceAccumulator) error,
+) error {
+	if balance == nil {
+		return ErrInvalidBalanceAccumulator
+	}
+	if err := balance.validate(); err != nil {
+		return err
+	}
+	next := NewBalanceAccumulator()
+	for key, value := range balance.values {
+		next.values[key] = value
+	}
+	if err := apply(&next); err != nil {
+		return err
+	}
+	balance.values = next.values
+	return nil
 }
