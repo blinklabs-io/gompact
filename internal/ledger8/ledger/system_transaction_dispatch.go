@@ -37,6 +37,8 @@ func (PayFromTreasuryUnshieldedSystemTransaction) isSystemTransaction() {}
 
 func (DistributeReserveSystemTransaction) isSystemTransaction() {}
 
+func (CNightGeneratesDustUpdateSystemTransaction) isSystemTransaction() {}
+
 // EncodeTaggedSystemTransaction returns the deployed tagged encoding of a
 // supported system transaction.
 func EncodeTaggedSystemTransaction(
@@ -101,6 +103,15 @@ func EncodeTaggedSystemTransaction(
 			return nil, invalidSystemTransactionType(transaction)
 		}
 		encoded, err = EncodeTaggedDistributeReserveSystemTransaction(*value)
+	case CNightGeneratesDustUpdateSystemTransaction:
+		encoded, err = EncodeTaggedCNightGeneratesDustUpdateSystemTransaction(value)
+	case *CNightGeneratesDustUpdateSystemTransaction:
+		if value == nil {
+			return nil, invalidSystemTransactionType(transaction)
+		}
+		encoded, err = EncodeTaggedCNightGeneratesDustUpdateSystemTransaction(
+			*value,
+		)
 	default:
 		return nil, invalidSystemTransactionType(transaction)
 	}
@@ -138,6 +149,8 @@ func DecodeTaggedSystemTransaction(data []byte) (SystemTransaction, error) {
 		transaction, err = decodeTreasuryUnshieldedSystemTransaction(data)
 	case distributeReserveSystemTransaction:
 		transaction, err = DecodeTaggedDistributeReserveSystemTransaction(data)
+	case cNightGeneratesDustUpdateSystemTransaction:
+		transaction, err = decodeDustUpdateSystemTransaction(data)
 	default:
 		return nil, fmt.Errorf(
 			"%w: %w: variant %d",
@@ -168,6 +181,12 @@ func decodeTreasuryUnshieldedSystemTransaction(
 	data []byte,
 ) (SystemTransaction, error) {
 	return DecodeTaggedPayFromTreasuryUnshieldedSystemTransaction(data)
+}
+
+func decodeDustUpdateSystemTransaction(
+	data []byte,
+) (SystemTransaction, error) {
+	return DecodeTaggedCNightGeneratesDustUpdateSystemTransaction(data)
 }
 
 func invalidSystemTransactionType(transaction SystemTransaction) error {

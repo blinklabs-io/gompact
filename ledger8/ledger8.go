@@ -19,6 +19,8 @@ const (
 const (
 	RewardClaim        = ledger.RewardClaim
 	CardanoBridgeClaim = ledger.CardanoBridgeClaim
+	CreateDustUpdate   = ledger.CreateDustUpdate
+	DestroyDustUpdate  = ledger.DestroyDustUpdate
 )
 
 type (
@@ -46,6 +48,10 @@ type (
 	ClaimKind                   = ledger.ClaimKind
 	OutputInstructionUnshielded = ledger.OutputInstructionUnshielded
 	OutputInstructionShielded   = ledger.OutputInstructionShielded
+	DustPublicKey               = ledger.DustPublicKey
+	DustInitialNonce            = ledger.DustInitialNonce
+	DustUpdateAction            = ledger.DustUpdateAction
+	DustUpdateEvent             = ledger.DustUpdateEvent
 
 	SystemTransaction                          = ledger.SystemTransaction
 	OverwriteParametersSystemTransaction       = ledger.OverwriteParametersSystemTransaction
@@ -54,6 +60,7 @@ type (
 	PayFromTreasuryShieldedSystemTransaction   = ledger.PayFromTreasuryShieldedSystemTransaction
 	PayFromTreasuryUnshieldedSystemTransaction = ledger.PayFromTreasuryUnshieldedSystemTransaction
 	DistributeReserveSystemTransaction         = ledger.DistributeReserveSystemTransaction
+	CNightGeneratesDustUpdateSystemTransaction = ledger.CNightGeneratesDustUpdateSystemTransaction
 
 	NightAddressBalances   = ledger.NightAddressBalances
 	ReplayProtectionState  = ledger.ReplayProtectionState
@@ -81,6 +88,9 @@ var (
 	ErrIntentAlreadyExists                 = ledger.ErrIntentAlreadyExists
 	ErrIntentTTLExpired                    = ledger.ErrIntentTTLExpired
 	ErrIntentTTLTooFarInFuture             = ledger.ErrIntentTTLTooFarInFuture
+	ErrInvalidDustPublicKey                = ledger.ErrInvalidDustPublicKey
+	ErrInvalidDustUpdateAction             = ledger.ErrInvalidDustUpdateAction
+	ErrInvalidDustUpdateSystemTransaction  = ledger.ErrInvalidDustUpdateSystemTransaction
 )
 
 // AmountFromUint64 returns a token amount from value.

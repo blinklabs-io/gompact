@@ -29,6 +29,9 @@ func TestSystemTransactionDispatch(t *testing.T) {
 			Outputs: []OutputInstructionUnshielded{},
 		},
 		DistributeReserveSystemTransaction{},
+		CNightGeneratesDustUpdateSystemTransaction{
+			Events: []DustUpdateEvent{},
+		},
 	}
 	for _, transaction := range testCases {
 		t.Run(reflect.TypeOf(transaction).Name(), func(t *testing.T) {
@@ -70,7 +73,7 @@ func TestSystemTransactionDispatch(t *testing.T) {
 }
 
 func TestSystemTransactionDispatchRejectsUnsupportedVariants(t *testing.T) {
-	for _, variant := range []byte{6, 7} {
+	for _, variant := range []byte{7} {
 		encoded := serialize.Tagged(systemTransactionTag, []byte{variant})
 		_, err := DecodeTaggedSystemTransaction(encoded)
 		if !errors.Is(err, ErrInvalidSystemTransaction) ||
