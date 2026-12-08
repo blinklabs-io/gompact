@@ -38,7 +38,8 @@ type UnshieldedOffer struct {
 // VerifiedUnshieldedOffer is an immutable snapshot of an offer whose
 // normalization, uniqueness, and input signatures have been verified.
 type VerifiedUnshieldedOffer struct {
-	offer UnshieldedOffer
+	offer      UnshieldedOffer
+	intentHash IntentHash
 }
 
 // VerifyUnshieldedOffer verifies the ledger-8 stateless offer rules.
@@ -72,7 +73,12 @@ func VerifyUnshieldedOffer(
 			)
 		}
 	}
-	return VerifiedUnshieldedOffer{offer: cloneUnshieldedOffer(offer)}, nil
+	return VerifiedUnshieldedOffer{
+		offer: cloneUnshieldedOffer(offer),
+		intentHash: IntentHash(
+			ledgercrypto.PersistentHash(intentSigningMessage),
+		),
+	}, nil
 }
 
 func cloneUnshieldedOffer(offer UnshieldedOffer) UnshieldedOffer {
