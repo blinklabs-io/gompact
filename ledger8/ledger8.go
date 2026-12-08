@@ -7,6 +7,7 @@ package ledger8
 
 import (
 	"github.com/blinklabs-io/gompact/internal/ledger8/coin"
+	ledgercrypto "github.com/blinklabs-io/gompact/internal/ledger8/crypto"
 	"github.com/blinklabs-io/gompact/internal/ledger8/impact"
 	"github.com/blinklabs-io/gompact/internal/ledger8/ledger"
 )
@@ -44,14 +45,23 @@ type (
 	FeePrices            = ledger.FeePrices
 	LedgerParameters     = ledger.LedgerParameters
 
-	Timestamp                   = ledger.Timestamp
-	ClaimKind                   = ledger.ClaimKind
-	OutputInstructionUnshielded = ledger.OutputInstructionUnshielded
-	OutputInstructionShielded   = ledger.OutputInstructionShielded
-	DustPublicKey               = ledger.DustPublicKey
-	DustInitialNonce            = ledger.DustInitialNonce
-	DustUpdateAction            = ledger.DustUpdateAction
-	DustUpdateEvent             = ledger.DustUpdateEvent
+	Timestamp                       = ledger.Timestamp
+	ClaimKind                       = ledger.ClaimKind
+	OutputInstructionUnshielded     = ledger.OutputInstructionUnshielded
+	OutputInstructionShielded       = ledger.OutputInstructionShielded
+	DustPublicKey                   = ledger.DustPublicKey
+	DustInitialNonce                = ledger.DustInitialNonce
+	DustUpdateAction                = ledger.DustUpdateAction
+	DustUpdateEvent                 = ledger.DustUpdateEvent
+	IntentHash                      = ledger.IntentHash
+	UTXO                            = ledger.UTXO
+	UTXOMetadata                    = ledger.UTXOMetadata
+	UTXOState                       = ledger.UTXOState
+	SigningKey                      = ledgercrypto.SigningKey
+	VerifyingKey                    = ledgercrypto.VerifyingKey
+	Signature                       = ledgercrypto.Signature
+	ClaimRewardsTransaction         = ledger.ClaimRewardsTransaction
+	VerifiedClaimRewardsTransaction = ledger.VerifiedClaimRewardsTransaction
 
 	SystemTransaction                          = ledger.SystemTransaction
 	OverwriteParametersSystemTransaction       = ledger.OverwriteParametersSystemTransaction
@@ -74,27 +84,40 @@ var (
 	ErrInvalidIdentifier = coin.ErrInvalidIdentifier
 	ErrInvalidTokenType  = coin.ErrInvalidTokenType
 
-	ErrInvalidLedgerParameters             = ledger.ErrInvalidLedgerParameters
-	ErrInvalidClaimKind                    = ledger.ErrInvalidClaimKind
-	ErrInvalidSystemTransaction            = ledger.ErrInvalidSystemTransaction
-	ErrUnsupportedSystemTransaction        = ledger.ErrUnsupportedSystemTransaction
-	ErrInvalidSystemTransactionState       = ledger.ErrInvalidSystemTransactionState
-	ErrInvalidSystemTransactionApplication = ledger.ErrInvalidSystemTransactionApplication
-	ErrTreasuryDisabled                    = ledger.ErrTreasuryDisabled
-	ErrInvalidBridgeFeeBasisPoints         = ledger.ErrInvalidBridgeFeeBasisPoints
-	ErrIllegalNightDistribution            = ledger.ErrIllegalNightDistribution
-	ErrNightDistributionArithmetic         = ledger.ErrNightDistributionArithmetic
-	ErrInsufficientBlockRewardPool         = ledger.ErrInsufficientBlockRewardPool
-	ErrInsufficientReservePool             = ledger.ErrInsufficientReservePool
-	ErrScalarNightPoolOverflow             = ledger.ErrScalarNightPoolOverflow
-	ErrIntentAlreadyExists                 = ledger.ErrIntentAlreadyExists
-	ErrIntentTTLExpired                    = ledger.ErrIntentTTLExpired
-	ErrIntentTTLTooFarInFuture             = ledger.ErrIntentTTLTooFarInFuture
-	ErrInvalidDustPublicKey                = ledger.ErrInvalidDustPublicKey
-	ErrInvalidDustUpdateAction             = ledger.ErrInvalidDustUpdateAction
-	ErrInvalidDustUpdateSystemTransaction  = ledger.ErrInvalidDustUpdateSystemTransaction
-	ErrInvalidDustState                    = ledger.ErrInvalidDustState
-	ErrDustGenerationInfoAlreadyPresent    = ledger.ErrDustGenerationInfoAlreadyPresent
+	ErrInvalidLedgerParameters                = ledger.ErrInvalidLedgerParameters
+	ErrInvalidClaimKind                       = ledger.ErrInvalidClaimKind
+	ErrInvalidSystemTransaction               = ledger.ErrInvalidSystemTransaction
+	ErrUnsupportedSystemTransaction           = ledger.ErrUnsupportedSystemTransaction
+	ErrInvalidSystemTransactionState          = ledger.ErrInvalidSystemTransactionState
+	ErrInvalidSystemTransactionApplication    = ledger.ErrInvalidSystemTransactionApplication
+	ErrTreasuryDisabled                       = ledger.ErrTreasuryDisabled
+	ErrInvalidBridgeFeeBasisPoints            = ledger.ErrInvalidBridgeFeeBasisPoints
+	ErrIllegalNightDistribution               = ledger.ErrIllegalNightDistribution
+	ErrNightDistributionArithmetic            = ledger.ErrNightDistributionArithmetic
+	ErrInsufficientBlockRewardPool            = ledger.ErrInsufficientBlockRewardPool
+	ErrInsufficientReservePool                = ledger.ErrInsufficientReservePool
+	ErrScalarNightPoolOverflow                = ledger.ErrScalarNightPoolOverflow
+	ErrIntentAlreadyExists                    = ledger.ErrIntentAlreadyExists
+	ErrIntentTTLExpired                       = ledger.ErrIntentTTLExpired
+	ErrIntentTTLTooFarInFuture                = ledger.ErrIntentTTLTooFarInFuture
+	ErrInvalidReplayProtectionState           = ledger.ErrInvalidReplayProtectionState
+	ErrInvalidDustPublicKey                   = ledger.ErrInvalidDustPublicKey
+	ErrInvalidDustUpdateAction                = ledger.ErrInvalidDustUpdateAction
+	ErrInvalidDustUpdateSystemTransaction     = ledger.ErrInvalidDustUpdateSystemTransaction
+	ErrInvalidDustState                       = ledger.ErrInvalidDustState
+	ErrDustGenerationInfoAlreadyPresent       = ledger.ErrDustGenerationInfoAlreadyPresent
+	ErrInvalidClaimRewardsTransaction         = ledger.ErrInvalidClaimRewardsTransaction
+	ErrInvalidClaimRewardsTransactionEnvelope = ledger.ErrInvalidClaimRewardsTransactionEnvelope
+	ErrClaimRewardsNetworkMismatch            = ledger.ErrClaimRewardsNetworkMismatch
+	ErrClaimRewardsSignatureVerification      = ledger.ErrClaimRewardsSignatureVerification
+	ErrUnverifiedClaimRewardsTransaction      = ledger.ErrUnverifiedClaimRewardsTransaction
+	ErrClaimRewardsTooSmall                   = ledger.ErrClaimRewardsTooSmall
+	ErrInvalidNightAddressBalances            = ledger.ErrInvalidNightAddressBalances
+	ErrInsufficientNightAddressBalance        = ledger.ErrInsufficientNightAddressBalance
+	ErrInvalidUTXOState                       = ledger.ErrInvalidUTXOState
+	ErrInvalidSigningKey                      = ledgercrypto.ErrInvalidSigningKey
+	ErrInvalidVerifyingKey                    = ledgercrypto.ErrInvalidVerifyingKey
+	ErrInvalidSignature                       = ledgercrypto.ErrInvalidSignature
 )
 
 // AmountFromUint64 returns a token amount from value.
@@ -132,9 +155,29 @@ func ParseUnshieldedTokenType(data []byte) (UnshieldedTokenType, error) {
 	return coin.ParseUnshieldedTokenType(data)
 }
 
+// ParseSigningKey parses and normalizes a ledger-8 signing key.
+func ParseSigningKey(data []byte) (SigningKey, error) {
+	return ledgercrypto.ParseSigningKey(data)
+}
+
+// ParseVerifyingKey parses a ledger-8 x-only public key.
+func ParseVerifyingKey(data []byte) (VerifyingKey, error) {
+	return ledgercrypto.ParseVerifyingKey(data)
+}
+
+// ParseSignature parses a canonical ledger-8 Schnorr signature.
+func ParseSignature(data []byte) (Signature, error) {
+	return ledgercrypto.ParseSignature(data)
+}
+
 // NightTokenType returns the native NIGHT token identifier.
 func NightTokenType() UnshieldedTokenType {
 	return coin.NightTokenType()
+}
+
+// UserAddressFromVerifyingKey derives the public NIGHT address for key.
+func UserAddressFromVerifyingKey(key VerifyingKey) UserAddress {
+	return coin.UserAddressFromVerifyingKey(key)
 }
 
 // NewFixedPoint constructs a non-negative 64.64 fixed-point ratio.
@@ -174,6 +217,61 @@ func EncodeTaggedSystemTransaction(
 // system transaction.
 func DecodeTaggedSystemTransaction(data []byte) (SystemTransaction, error) {
 	return ledger.DecodeTaggedSystemTransaction(data)
+}
+
+// EncodeTaggedClaimRewardsTransaction returns the canonical tagged claim
+// rewards storage encoding.
+func EncodeTaggedClaimRewardsTransaction(
+	transaction ClaimRewardsTransaction,
+) ([]byte, error) {
+	return ledger.EncodeTaggedClaimRewardsTransaction(transaction)
+}
+
+// DecodeTaggedClaimRewardsTransaction decodes a canonical tagged claim
+// rewards storage value.
+func DecodeTaggedClaimRewardsTransaction(
+	data []byte,
+) (ClaimRewardsTransaction, error) {
+	return ledger.DecodeTaggedClaimRewardsTransaction(data)
+}
+
+// EncodeTaggedClaimRewardsLedgerTransaction wraps a claim rewards transaction
+// in the deployed ledger-8 transaction enum encoding.
+func EncodeTaggedClaimRewardsLedgerTransaction(
+	transaction ClaimRewardsTransaction,
+) ([]byte, error) {
+	return ledger.EncodeTaggedClaimRewardsLedgerTransaction(transaction)
+}
+
+// DecodeTaggedClaimRewardsLedgerTransaction decodes a claim rewards variant
+// from the deployed ledger-8 transaction enum encoding.
+func DecodeTaggedClaimRewardsLedgerTransaction(
+	data []byte,
+) (ClaimRewardsTransaction, error) {
+	return ledger.DecodeTaggedClaimRewardsLedgerTransaction(data)
+}
+
+// VerifyClaimRewardsTransaction verifies the ledger-8 stateless claim rules.
+func VerifyClaimRewardsTransaction(
+	transaction ClaimRewardsTransaction,
+	networkID string,
+) (VerifiedClaimRewardsTransaction, error) {
+	return ledger.VerifyClaimRewardsTransaction(transaction, networkID)
+}
+
+// NewNightAddressBalances returns an empty initialized NIGHT balance map.
+func NewNightAddressBalances() NightAddressBalances {
+	return ledger.NewNightAddressBalances()
+}
+
+// NewReplayProtectionState returns empty initialized replay-protection state.
+func NewReplayProtectionState() ReplayProtectionState {
+	return ledger.NewReplayProtectionState()
+}
+
+// NewUTXOState returns empty initialized unshielded UTXO state.
+func NewUTXOState() UTXOState {
+	return ledger.NewUTXOState()
 }
 
 // NewDustState returns empty initialized ledger-8 DUST state.
@@ -216,4 +314,22 @@ func ApplySystemTransaction(
 	blockTime Timestamp,
 ) (SystemTransactionState, error) {
 	return ledger.ApplySystemTransaction(state, transaction, blockTime)
+}
+
+// ApplyClaimRewardsTransaction atomically applies a verified claim to the
+// aggregate ledger-8 system state and unshielded UTXO state.
+func ApplyClaimRewardsTransaction(
+	verified VerifiedClaimRewardsTransaction,
+	state *SystemTransactionState,
+	utxos *UTXOState,
+	blockTime Timestamp,
+	minimumReward Amount,
+) (UTXO, error) {
+	return ledger.ApplyClaimRewardsToSystemState(
+		verified,
+		state,
+		utxos,
+		blockTime,
+		minimumReward,
+	)
 }

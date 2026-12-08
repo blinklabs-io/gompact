@@ -19,6 +19,37 @@ var (
 	)
 )
 
+// ApplyClaimRewardsToSystemState atomically applies a verified claim to the
+// aggregate ledger-8 system state and unshielded UTXO state.
+func ApplyClaimRewardsToSystemState(
+	verified VerifiedClaimRewardsTransaction,
+	state *SystemTransactionState,
+	utxos *UTXOState,
+	blockTime Timestamp,
+	minimumReward coin.Amount,
+) (UTXO, error) {
+	if state == nil {
+		return UTXO{}, ErrInvalidSystemTransactionState
+	}
+	if err := validateSystemTransactionState(state); err != nil {
+		return UTXO{}, err
+	}
+	globalTTL, err := nonNegativeDurationSeconds(state.Parameters.GlobalTTL)
+	if err != nil {
+		return UTXO{}, err
+	}
+	return ApplyClaimRewardsTransaction(
+		verified,
+		&state.RewardBalances,
+		&state.BridgeBalances,
+		utxos,
+		&state.ReplayProtection,
+		blockTime,
+		globalTTL,
+		minimumReward,
+	)
+}
+
 // ApplyClaimRewardsTransaction atomically debits a claimable NIGHT balance,
 // creates its public NIGHT output, and records replay protection.
 func ApplyClaimRewardsTransaction(

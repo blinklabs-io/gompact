@@ -4,6 +4,8 @@
 package ledger8_test
 
 import (
+	"bytes"
+	"errors"
 	"testing"
 
 	"github.com/blinklabs-io/gompact/ledger8"
@@ -76,5 +78,90 @@ func TestDownstreamDustStateAPI(t *testing.T) {
 		next.GenerationFirstFree() != 1 || !ok ||
 		info.DestructionTime != ledger8.Timestamp(^uint64(0)) {
 		t.Fatalf("DUST state = %#v, info = %#v, %v", next, info, ok)
+	}
+}
+
+func TestDownstreamClaimRewardsAPI(t *testing.T) {
+	keyBytes := make([]byte, 32)
+	keyBytes[len(keyBytes)-1] = 1
+	key, err := ledger8.ParseSigningKey(keyBytes)
+	if err != nil {
+		t.Fatalf("parse signing key: %v", err)
+	}
+	owner, err := key.VerifyingKey()
+	if err != nil {
+		t.Fatalf("derive verifying key: %v", err)
+	}
+	transaction := ledger8.ClaimRewardsTransaction{
+		NetworkID: "net",
+		Value:     ledger8.AmountFromUint64(65),
+		Owner:     owner,
+		Nonce:     ledger8.Nonce{1},
+		Kind:      ledger8.RewardClaim,
+	}
+	transaction.Signature, err = key.Sign(
+		bytes.NewReader(bytes.Repeat([]byte{0x22}, 32)),
+		transaction.SigningMessage(),
+	)
+	if err != nil {
+		t.Fatalf("sign claim rewards transaction: %v", err)
+	}
+	encoded, err := ledger8.EncodeTaggedClaimRewardsLedgerTransaction(
+		transaction,
+	)
+	if err != nil {
+		t.Fatalf("encode claim rewards transaction: %v", err)
+	}
+	transaction, err = ledger8.DecodeTaggedClaimRewardsLedgerTransaction(
+		encoded,
+	)
+	if err != nil {
+		t.Fatalf("decode claim rewards transaction: %v", err)
+	}
+	if _, err := ledger8.VerifyClaimRewardsTransaction(
+		transaction,
+		"other",
+	); !errors.Is(err, ledger8.ErrClaimRewardsNetworkMismatch) {
+		t.Fatalf("network mismatch error = %v", err)
+	}
+	verified, err := ledger8.VerifyClaimRewardsTransaction(transaction, "net")
+	if err != nil {
+		t.Fatalf("verify claim rewards transaction: %v", err)
+	}
+	state := ledger8.NewSystemTransactionState(
+		ledger8.InitialLedgerParameters(),
+		ledger8.Amount{},
+		ledger8.Amount{},
+		ledger8.Amount{},
+		ledger8.Amount{},
+	)
+	address := ledger8.UserAddressFromVerifyingKey(transaction.Owner)
+	if err := state.RewardBalances.Set(
+		address,
+		ledger8.AmountFromUint64(65),
+	); err != nil {
+		t.Fatalf("set reward balance: %v", err)
+	}
+	utxos := ledger8.NewUTXOState()
+	output, err := ledger8.ApplyClaimRewardsTransaction(
+		verified,
+		&state,
+		&utxos,
+		100,
+		ledger8.AmountFromUint64(65),
+	)
+	if err != nil {
+		t.Fatalf("apply claim rewards transaction: %v", err)
+	}
+	if output.Value != ledger8.AmountFromUint64(65) ||
+		output.Owner != address || utxos.Len() != 1 ||
+		state.RewardBalances.Len() != 0 ||
+		state.ReplayProtection.Len() != 1 {
+		t.Fatalf(
+			"claim state = %#v, output = %#v, UTXOs = %d",
+			state,
+			output,
+			utxos.Len(),
+		)
 	}
 }
