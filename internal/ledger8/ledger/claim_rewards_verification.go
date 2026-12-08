@@ -21,7 +21,25 @@ var (
 // network identifier and owner signature have been verified.
 type VerifiedClaimRewardsTransaction struct {
 	transaction ClaimRewardsTransaction
+	hash        TransactionHash
+	identifier  TransactionIdentifier
 	verified    bool
+}
+
+// TransactionHash returns the retained hash of the original signed claim.
+func (transaction VerifiedClaimRewardsTransaction) TransactionHash() (
+	TransactionHash,
+	bool,
+) {
+	return transaction.hash, transaction.verified
+}
+
+// Identifiers returns the retained identities of the original signed claim.
+func (transaction VerifiedClaimRewardsTransaction) Identifiers() []TransactionIdentifier {
+	if !transaction.verified {
+		return nil
+	}
+	return []TransactionIdentifier{transaction.identifier}
 }
 
 // VerifyClaimRewardsTransaction verifies the ledger-8 stateless claim rules.
@@ -47,8 +65,15 @@ func VerifyClaimRewardsTransaction(
 		return VerifiedClaimRewardsTransaction{},
 			ErrClaimRewardsSignatureVerification
 	}
+	hash, err := transaction.TransactionHash()
+	if err != nil {
+		return VerifiedClaimRewardsTransaction{}, err
+	}
+	identifiers := transaction.Identifiers()
 	return VerifiedClaimRewardsTransaction{
 		transaction: transaction,
+		hash:        hash,
+		identifier:  identifiers[0],
 		verified:    true,
 	}, nil
 }

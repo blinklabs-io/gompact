@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	claimRewardsTransactionEnvelopeTag       = "transaction[v9](signature[v1],(),pedersen[v1])"
+	claimRewardsTransactionEnvelopeTag       = "transaction[v9](signature[v1],proof,pedersen-schnorr[v1])"
 	claimRewardsTransactionVariant     uint8 = 1
 )
 

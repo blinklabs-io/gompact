@@ -118,6 +118,22 @@ func TestDownstreamClaimRewardsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode claim rewards transaction: %v", err)
 	}
+	hash, err := transaction.TransactionHash()
+	if err != nil {
+		t.Fatalf("hash claim rewards transaction: %v", err)
+	}
+	identifiers := transaction.Identifiers()
+	if len(identifiers) != 1 ||
+		identifiers[0].Kind() != ledger8.UniqueTransactionIdentifier {
+		t.Fatalf("claim rewards identifiers = %#v", identifiers)
+	}
+	encodedIdentifier, err := identifiers[0].MarshalBinary()
+	if err != nil {
+		t.Fatalf("encode claim rewards identifier: %v", err)
+	}
+	if _, err := ledger8.ParseTransactionIdentifier(encodedIdentifier); err != nil {
+		t.Fatalf("parse claim rewards identifier: %v", err)
+	}
 	parameters := ledger8.InitialLedgerParameters()
 	cost, err := transaction.Cost(parameters, true)
 	if err != nil {
@@ -142,6 +158,10 @@ func TestDownstreamClaimRewardsAPI(t *testing.T) {
 	verified, err := ledger8.VerifyClaimRewardsTransaction(transaction, "net")
 	if err != nil {
 		t.Fatalf("verify claim rewards transaction: %v", err)
+	}
+	verifiedHash, ok := verified.TransactionHash()
+	if !ok || verifiedHash != hash || len(verified.Identifiers()) != 1 {
+		t.Fatalf("verified claim identity = %x, %v", verifiedHash, ok)
 	}
 	state := ledger8.NewSystemTransactionState(
 		parameters,

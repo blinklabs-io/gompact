@@ -13,8 +13,10 @@ import (
 )
 
 const (
-	IdentifierSize = coin.IdentifierSize
-	AmountSize     = coin.AmountSize
+	IdentifierSize            = coin.IdentifierSize
+	AmountSize                = coin.AmountSize
+	TransactionHashSize       = ledger.TransactionHashSize
+	TransactionIdentifierSize = ledger.TransactionIdentifierSize
 )
 
 const (
@@ -22,6 +24,9 @@ const (
 	CardanoBridgeClaim = ledger.CardanoBridgeClaim
 	CreateDustUpdate   = ledger.CreateDustUpdate
 	DestroyDustUpdate  = ledger.DestroyDustUpdate
+
+	MergedTransactionIdentifier = ledger.MergedTransactionIdentifier
+	UniqueTransactionIdentifier = ledger.UniqueTransactionIdentifier
 )
 
 type (
@@ -63,6 +68,9 @@ type (
 	ClaimRewardsTransaction         = ledger.ClaimRewardsTransaction
 	VerifiedClaimRewardsTransaction = ledger.VerifiedClaimRewardsTransaction
 	OutsideTimeToDismissError       = ledger.OutsideTimeToDismissError
+	TransactionHash                 = ledger.TransactionHash
+	TransactionIdentifierKind       = ledger.TransactionIdentifierKind
+	TransactionIdentifier           = ledger.TransactionIdentifier
 
 	SystemTransaction                          = ledger.SystemTransaction
 	OverwriteParametersSystemTransaction       = ledger.OverwriteParametersSystemTransaction
@@ -116,6 +124,8 @@ var (
 	ErrOutsideTimeToDismiss                   = ledger.ErrOutsideTimeToDismiss
 	ErrTransactionBlockLimitExceeded          = ledger.ErrTransactionBlockLimitExceeded
 	ErrInvalidTransactionCostModel            = ledger.ErrInvalidTransactionCostModel
+	ErrInvalidTransactionHash                 = ledger.ErrInvalidTransactionHash
+	ErrInvalidTransactionIdentifier           = ledger.ErrInvalidTransactionIdentifier
 	ErrInvalidNightAddressBalances            = ledger.ErrInvalidNightAddressBalances
 	ErrInsufficientNightAddressBalance        = ledger.ErrInsufficientNightAddressBalance
 	ErrInvalidUTXOState                       = ledger.ErrInvalidUTXOState
@@ -172,6 +182,16 @@ func ParseVerifyingKey(data []byte) (VerifyingKey, error) {
 // ParseSignature parses a canonical ledger-8 Schnorr signature.
 func ParseSignature(data []byte) (Signature, error) {
 	return ledgercrypto.ParseSignature(data)
+}
+
+// ParseTransactionHash decodes a fixed-width ledger-8 transaction hash.
+func ParseTransactionHash(data []byte) (TransactionHash, error) {
+	return ledger.ParseTransactionHash(data)
+}
+
+// ParseTransactionIdentifier decodes a ledger-8 transaction identifier.
+func ParseTransactionIdentifier(data []byte) (TransactionIdentifier, error) {
+	return ledger.ParseTransactionIdentifier(data)
 }
 
 // NightTokenType returns the native NIGHT token identifier.
