@@ -43,6 +43,14 @@ func TestDownstreamSystemTransactionAPI(t *testing.T) {
 	if err != nil || decodedHash != hash {
 		t.Fatalf("decoded transaction hash = %x, %v", decodedHash, err)
 	}
+	cost, err := ledger8.SystemTransactionCost(decoded, parameters)
+	if err != nil {
+		t.Fatalf("cost transaction: %v", err)
+	}
+	if cost.ReadTime != 170_000_000 ||
+		cost.ComputeTime != 170_000_000 || cost.BytesChurned != 32 {
+		t.Fatalf("transaction cost = %#v", cost)
+	}
 	state := ledger8.NewSystemTransactionState(
 		parameters,
 		ledger8.AmountFromUint64(10),

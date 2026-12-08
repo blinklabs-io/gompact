@@ -251,6 +251,15 @@ func SystemTransactionHash(
 	return ledger.SystemTransactionHash(transaction)
 }
 
+// SystemTransactionCost returns the synthetic resource cost of a supported
+// ledger-8 system transaction.
+func SystemTransactionCost(
+	transaction SystemTransaction,
+	parameters LedgerParameters,
+) (SyntheticCost, error) {
+	return ledger.SystemTransactionCost(transaction, parameters)
+}
+
 // EncodeTaggedClaimRewardsTransaction returns the canonical tagged claim
 // rewards storage encoding.
 func EncodeTaggedClaimRewardsTransaction(
