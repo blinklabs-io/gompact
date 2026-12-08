@@ -152,3 +152,15 @@ func (transaction ClaimRewardsTransaction) Identifiers() []TransactionIdentifier
 	}.IntentHash(coin.NightTokenType())
 	return []TransactionIdentifier{newUniqueTransactionIdentifier(hash)}
 }
+
+// SystemTransactionHash returns the SHA-256 hash of a canonical tagged
+// system transaction.
+func SystemTransactionHash(
+	transaction SystemTransaction,
+) (TransactionHash, error) {
+	encoded, err := EncodeTaggedSystemTransaction(transaction)
+	if err != nil {
+		return TransactionHash{}, err
+	}
+	return sha256.Sum256(encoded), nil
+}

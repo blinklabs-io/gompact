@@ -243,6 +243,14 @@ func DecodeTaggedSystemTransaction(data []byte) (SystemTransaction, error) {
 	return ledger.DecodeTaggedSystemTransaction(data)
 }
 
+// SystemTransactionHash returns the canonical ledger-8 system transaction
+// identity.
+func SystemTransactionHash(
+	transaction SystemTransaction,
+) (TransactionHash, error) {
+	return ledger.SystemTransactionHash(transaction)
+}
+
 // EncodeTaggedClaimRewardsTransaction returns the canonical tagged claim
 // rewards storage encoding.
 func EncodeTaggedClaimRewardsTransaction(

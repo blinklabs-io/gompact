@@ -6,6 +6,8 @@ package ledger
 import (
 	"errors"
 	"testing"
+
+	"github.com/blinklabs-io/gompact/internal/ledger8/coin"
 )
 
 func TestClaimRewardsTransactionIdentityRustVectors(t *testing.T) {
@@ -81,6 +83,41 @@ func TestVerifiedClaimRewardsRetainsIdentity(t *testing.T) {
 	}
 	if identifiers = (VerifiedClaimRewardsTransaction{}).Identifiers(); identifiers != nil {
 		t.Fatalf("zero verified identifiers = %#v", identifiers)
+	}
+}
+
+func TestSystemTransactionHashRustVector(t *testing.T) {
+	transaction := DistributeNightSystemTransaction{
+		Kind: RewardClaim,
+		Outputs: []OutputInstructionUnshielded{{
+			Amount: coin.AmountFromUint64(65),
+		}},
+	}
+	want, err := ParseTransactionHash(mustDecodeLedgerHex(
+		t,
+		"fd3a5ef4ffd189174fc00b011b2827df70eb2151541ebef609d01100527cb332",
+	))
+	if err != nil {
+		t.Fatalf("parse expected hash: %v", err)
+	}
+	hash, err := SystemTransactionHash(transaction)
+	if err != nil {
+		t.Fatalf("hash system transaction: %v", err)
+	}
+	if hash != want {
+		t.Fatalf("system transaction hash = %x, want %x", hash, want)
+	}
+	pointerHash, err := SystemTransactionHash(&transaction)
+	if err != nil || pointerHash != want {
+		t.Fatalf("pointer system transaction hash = %x, %v", pointerHash, err)
+	}
+
+	var invalid *DistributeNightSystemTransaction
+	if _, err := SystemTransactionHash(invalid); !errors.Is(
+		err,
+		ErrInvalidSystemTransaction,
+	) {
+		t.Fatalf("nil system transaction error = %v", err)
 	}
 }
 
