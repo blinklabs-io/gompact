@@ -25,6 +25,8 @@ type SystemTransaction interface {
 	isSystemTransaction()
 }
 
+func (OverwriteParametersSystemTransaction) isSystemTransaction() {}
+
 func (DistributeNightSystemTransaction) isSystemTransaction() {}
 
 func (PayBlockRewardsToTreasurySystemTransaction) isSystemTransaction() {}
@@ -45,6 +47,13 @@ func EncodeTaggedSystemTransaction(
 		err     error
 	)
 	switch value := transaction.(type) {
+	case OverwriteParametersSystemTransaction:
+		encoded = EncodeTaggedOverwriteParametersSystemTransaction(value)
+	case *OverwriteParametersSystemTransaction:
+		if value == nil {
+			return nil, invalidSystemTransactionType(transaction)
+		}
+		encoded = EncodeTaggedOverwriteParametersSystemTransaction(*value)
 	case DistributeNightSystemTransaction:
 		encoded, err = EncodeTaggedDistributeNightSystemTransaction(value)
 	case *DistributeNightSystemTransaction:
@@ -115,6 +124,10 @@ func DecodeTaggedSystemTransaction(data []byte) (SystemTransaction, error) {
 	}
 	var transaction SystemTransaction
 	switch variant {
+	case overwriteParametersSystemTransaction:
+		transaction, err = DecodeTaggedOverwriteParametersSystemTransaction(
+			data,
+		)
 	case distributeNightSystemTransaction:
 		transaction, err = DecodeTaggedDistributeNightSystemTransaction(data)
 	case payBlockRewardsToTreasurySystemTransaction:

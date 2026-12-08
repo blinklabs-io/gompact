@@ -14,6 +14,9 @@ import (
 
 func TestSystemTransactionDispatch(t *testing.T) {
 	testCases := []SystemTransaction{
+		OverwriteParametersSystemTransaction{
+			Parameters: InitialLedgerParameters(),
+		},
 		DistributeNightSystemTransaction{
 			Kind:    RewardClaim,
 			Outputs: []OutputInstructionUnshielded{},
@@ -67,7 +70,7 @@ func TestSystemTransactionDispatch(t *testing.T) {
 }
 
 func TestSystemTransactionDispatchRejectsUnsupportedVariants(t *testing.T) {
-	for _, variant := range []byte{0, 6, 7} {
+	for _, variant := range []byte{6, 7} {
 		encoded := serialize.Tagged(systemTransactionTag, []byte{variant})
 		_, err := DecodeTaggedSystemTransaction(encoded)
 		if !errors.Is(err, ErrInvalidSystemTransaction) ||
