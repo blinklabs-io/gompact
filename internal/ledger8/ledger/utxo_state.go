@@ -6,6 +6,8 @@ package ledger
 import (
 	"errors"
 	"fmt"
+
+	"github.com/blinklabs-io/gompact/internal/ledger8/coin"
 )
 
 var (
@@ -47,6 +49,31 @@ func (state *UTXOState) Lookup(utxo UTXO) (UTXOMetadata, bool) {
 	}
 	metadata, ok := state.utxos[utxo]
 	return metadata, ok
+}
+
+// NightBalance returns the total native NIGHT value held by unspent outputs.
+func (state *UTXOState) NightBalance() (coin.Amount, error) {
+	if state == nil {
+		return coin.Amount{}, ErrInvalidUTXOState
+	}
+	if err := state.validate(); err != nil {
+		return coin.Amount{}, err
+	}
+	var total coin.Amount
+	for utxo := range state.utxos {
+		if utxo.Type != coin.NightTokenType() {
+			continue
+		}
+		var ok bool
+		total, ok = total.Add(utxo.Value)
+		if !ok {
+			return coin.Amount{
+				Low:  ^uint64(0),
+				High: ^uint64(0),
+			}, nil
+		}
+	}
+	return total, nil
 }
 
 // Insert adds or replaces an unspent output. It is intended for genesis and

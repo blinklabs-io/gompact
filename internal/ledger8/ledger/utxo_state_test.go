@@ -18,7 +18,7 @@ func TestUTXOStateAppliesVerifiedOffer(t *testing.T) {
 	input0 := UTXOSpend{
 		Value:      coin.Amount{Low: 1},
 		Owner:      verifyingKey0,
-		Type:       filledUnshieldedTokenType(1),
+		Type:       coin.NightTokenType(),
 		IntentHash: filledIntentHash(2),
 		OutputNo:   3,
 	}
@@ -32,7 +32,7 @@ func TestUTXOStateAppliesVerifiedOffer(t *testing.T) {
 	output0 := UTXOOutput{
 		Value: coin.Amount{Low: 7},
 		Owner: filledUserAddress(8),
-		Type:  filledUnshieldedTokenType(9),
+		Type:  coin.NightTokenType(),
 	}
 	output1 := UTXOOutput{
 		Value: coin.Amount{Low: 8},
@@ -65,6 +65,13 @@ func TestUTXOStateAppliesVerifiedOffer(t *testing.T) {
 	if state.Len() != 2 {
 		t.Fatalf("Len() = %d, want 2", state.Len())
 	}
+	nightBalance, err := state.NightBalance()
+	if err != nil {
+		t.Fatalf("NightBalance(): %v", err)
+	}
+	if nightBalance != (coin.Amount{Low: 7}) {
+		t.Fatalf("NightBalance() = %#v, want 7", nightBalance)
+	}
 	if _, ok := state.Lookup(input0.UTXO()); ok {
 		t.Fatal("input 0 remains unspent")
 	}
@@ -92,6 +99,68 @@ func TestUTXOStateAppliesVerifiedOffer(t *testing.T) {
 				metadata.CreationTime,
 			)
 		}
+	}
+}
+
+func TestUTXOStateNightBalance(t *testing.T) {
+	state := NewUTXOState()
+	outputs := []UTXO{
+		{
+			Value: coin.Amount{Low: 4},
+			Type:  coin.NightTokenType(),
+		},
+		{
+			Value:    coin.Amount{Low: 9},
+			Type:     coin.NightTokenType(),
+			OutputNo: 1,
+		},
+		{
+			Value:    coin.Amount{High: 1},
+			Type:     filledUnshieldedTokenType(1),
+			OutputNo: 2,
+		},
+	}
+	for _, output := range outputs {
+		if err := state.Insert(output, UTXOMetadata{}); err != nil {
+			t.Fatalf("Insert(): %v", err)
+		}
+	}
+
+	got, err := state.NightBalance()
+	if err != nil {
+		t.Fatalf("NightBalance(): %v", err)
+	}
+	if got != (coin.Amount{Low: 13}) {
+		t.Fatalf("NightBalance() = %#v, want 13", got)
+	}
+}
+
+func TestUTXOStateNightBalanceSaturatesOverflow(t *testing.T) {
+	state := NewUTXOState()
+	outputs := []UTXO{
+		{
+			Value: coin.Amount{Low: ^uint64(0), High: ^uint64(0)},
+			Type:  coin.NightTokenType(),
+		},
+		{
+			Value:    coin.Amount{Low: 1},
+			Type:     coin.NightTokenType(),
+			OutputNo: 1,
+		},
+	}
+	for _, output := range outputs {
+		if err := state.Insert(output, UTXOMetadata{}); err != nil {
+			t.Fatalf("Insert(): %v", err)
+		}
+	}
+
+	got, err := state.NightBalance()
+	if err != nil {
+		t.Fatalf("NightBalance() error = %v", err)
+	}
+	want := coin.Amount{Low: ^uint64(0), High: ^uint64(0)}
+	if got != want {
+		t.Fatalf("NightBalance() = %#v, want %#v", got, want)
 	}
 }
 
@@ -153,6 +222,12 @@ func TestUTXOStateRejectsInvalidState(t *testing.T) {
 	) {
 		t.Fatalf("zero state ApplyOffer() error = %v", err)
 	}
+	if _, err := zero.NightBalance(); !errors.Is(
+		err,
+		ErrInvalidUTXOState,
+	) {
+		t.Fatalf("zero state NightBalance() error = %v", err)
+	}
 	var state *UTXOState
 	if err := state.Insert(UTXO{}, UTXOMetadata{}); !errors.Is(
 		err,
@@ -165,5 +240,11 @@ func TestUTXOStateRejectsInvalidState(t *testing.T) {
 	}
 	if _, ok := state.Lookup(UTXO{}); ok {
 		t.Fatal("nil state contains an output")
+	}
+	if _, err := state.NightBalance(); !errors.Is(
+		err,
+		ErrInvalidUTXOState,
+	) {
+		t.Fatalf("nil state NightBalance() error = %v", err)
 	}
 }
