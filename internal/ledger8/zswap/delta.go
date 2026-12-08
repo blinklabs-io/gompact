@@ -77,6 +77,19 @@ func (value SignedAmount) Compare(other SignedAmount) int {
 
 // AddSaturating adds other and clamps signed overflow to the 128-bit bounds.
 func (value SignedAmount) AddSaturating(other SignedAmount) SignedAmount {
+	result, ok := value.AddChecked(other)
+	if ok {
+		return result
+	}
+	if value.High < 0 {
+		return MinSignedAmount()
+	}
+	return MaxSignedAmount()
+}
+
+// AddChecked adds other and reports whether the result fits in signed 128
+// bits.
+func (value SignedAmount) AddChecked(other SignedAmount) (SignedAmount, bool) {
 	low, carry := bits.Add64(value.Low, other.Low, 0)
 	highBits, _ := bits.Add64(
 		uint64(value.High), // #nosec G115 -- preserves two's-complement bits
@@ -88,12 +101,49 @@ func (value SignedAmount) AddSaturating(other SignedAmount) SignedAmount {
 	otherNegative := other.High < 0
 	resultNegative := high < 0
 	if valueNegative == otherNegative && resultNegative != valueNegative {
-		if valueNegative {
-			return MinSignedAmount()
-		}
-		return MaxSignedAmount()
+		return SignedAmount{}, false
 	}
-	return SignedAmount{Low: low, High: high}
+	return SignedAmount{Low: low, High: high}, true
+}
+
+// SubChecked subtracts other and reports whether the result fits in signed
+// 128 bits.
+func (value SignedAmount) SubChecked(other SignedAmount) (SignedAmount, bool) {
+	low, borrow := bits.Sub64(value.Low, other.Low, 0)
+	highBits, _ := bits.Sub64(
+		uint64(value.High), // #nosec G115 -- preserves two's-complement bits
+		uint64(other.High), // #nosec G115 -- preserves two's-complement bits
+		borrow,
+	)
+	high := int64(highBits) // #nosec G115 -- restores two's-complement bits
+	valueNegative := value.High < 0
+	otherNegative := other.High < 0
+	resultNegative := high < 0
+	if valueNegative != otherNegative && resultNegative != valueNegative {
+		return SignedAmount{}, false
+	}
+	return SignedAmount{Low: low, High: high}, true
+}
+
+// IsNegative reports whether value is below zero.
+func (value SignedAmount) IsNegative() bool {
+	return value.High < 0
+}
+
+// UnsignedAbs returns the unsigned magnitude of value.
+func (value SignedAmount) UnsignedAbs() coin.Amount {
+	if !value.IsNegative() {
+		high := uint64(value.High) // #nosec G115 -- value is non-negative
+		return coin.Amount{Low: value.Low, High: high}
+	}
+	low := ^value.Low + 1
+	// Conversion preserves the two's-complement bits before negation.
+	highBits := uint64(value.High) // #nosec G115
+	high := ^highBits
+	if low == 0 {
+		high++
+	}
+	return coin.Amount{Low: low, High: high}
 }
 
 // AppendBinary appends the canonical little-endian two's-complement encoding.
