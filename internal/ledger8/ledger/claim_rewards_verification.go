@@ -21,6 +21,7 @@ var (
 // network identifier and owner signature have been verified.
 type VerifiedClaimRewardsTransaction struct {
 	transaction ClaimRewardsTransaction
+	verified    bool
 }
 
 // VerifyClaimRewardsTransaction verifies the ledger-8 stateless claim rules.
@@ -46,5 +47,8 @@ func VerifyClaimRewardsTransaction(
 		return VerifiedClaimRewardsTransaction{},
 			ErrClaimRewardsSignatureVerification
 	}
-	return VerifiedClaimRewardsTransaction{transaction: transaction}, nil
+	return VerifiedClaimRewardsTransaction{
+		transaction: transaction,
+		verified:    true,
+	}, nil
 }
