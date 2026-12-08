@@ -84,6 +84,27 @@ func TestApplySystemTransaction(t *testing.T) {
 			afterDistribution.ReplayProtection.Len(),
 		)
 	}
+	dustNonce := repeatedDustInitialNonce(0x11)
+	afterDust, err := ApplySystemTransaction(
+		afterDistribution,
+		&CNightGeneratesDustUpdateSystemTransaction{
+			Events: []DustUpdateEvent{{
+				Value:  coin.AmountFromUint64(5),
+				Owner:  DustPublicKey{3},
+				Time:   7,
+				Action: CreateDustUpdate,
+				Nonce:  dustNonce,
+			}},
+		},
+		100,
+	)
+	if err != nil {
+		t.Fatalf("create DUST: %v", err)
+	}
+	if afterDust.Dust.CommitmentFirstFree() != 1 ||
+		afterDust.Dust.GenerationFirstFree() != 1 {
+		t.Fatalf("aggregate DUST state = %#v", afterDust.Dust)
+	}
 	if initial.Parameters != initialParameters ||
 		initial.ReservePool != coin.AmountFromUint64(10) ||
 		initial.BlockRewardPool != coin.AmountFromUint64(20) ||
@@ -172,5 +193,11 @@ func TestApplySystemTransactionRejectsInvalidAtomically(t *testing.T) {
 	if !errors.Is(err, ErrInvalidSystemTransactionApplication) ||
 		!errors.Is(err, ErrUnsupportedSystemTransaction) {
 		t.Fatalf("nil transaction error = %v", err)
+	}
+	var nilDustTransaction *CNightGeneratesDustUpdateSystemTransaction
+	_, err = ApplySystemTransaction(state, nilDustTransaction, 0)
+	if !errors.Is(err, ErrInvalidSystemTransactionApplication) ||
+		!errors.Is(err, ErrUnsupportedSystemTransaction) {
+		t.Fatalf("nil DUST transaction error = %v", err)
 	}
 }

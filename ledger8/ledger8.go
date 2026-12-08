@@ -64,6 +64,8 @@ type (
 
 	NightAddressBalances   = ledger.NightAddressBalances
 	ReplayProtectionState  = ledger.ReplayProtectionState
+	DustGenerationInfo     = ledger.DustGenerationInfo
+	DustState              = ledger.DustState
 	SystemTransactionState = ledger.SystemTransactionState
 )
 
@@ -91,6 +93,8 @@ var (
 	ErrInvalidDustPublicKey                = ledger.ErrInvalidDustPublicKey
 	ErrInvalidDustUpdateAction             = ledger.ErrInvalidDustUpdateAction
 	ErrInvalidDustUpdateSystemTransaction  = ledger.ErrInvalidDustUpdateSystemTransaction
+	ErrInvalidDustState                    = ledger.ErrInvalidDustState
+	ErrDustGenerationInfoAlreadyPresent    = ledger.ErrDustGenerationInfoAlreadyPresent
 )
 
 // AmountFromUint64 returns a token amount from value.
@@ -170,6 +174,20 @@ func EncodeTaggedSystemTransaction(
 // system transaction.
 func DecodeTaggedSystemTransaction(data []byte) (SystemTransaction, error) {
 	return ledger.DecodeTaggedSystemTransaction(data)
+}
+
+// NewDustState returns empty initialized ledger-8 DUST state.
+func NewDustState() DustState {
+	return ledger.NewDustState()
+}
+
+// ApplyDustUpdateSystemTransaction returns the atomic state transition for a
+// deployed ledger-8 DUST update system transaction.
+func ApplyDustUpdateSystemTransaction(
+	state DustState,
+	transaction CNightGeneratesDustUpdateSystemTransaction,
+) (DustState, error) {
+	return ledger.ApplyDustUpdateSystemTransaction(state, transaction)
 }
 
 // NewSystemTransactionState returns initialized aggregate system-transaction

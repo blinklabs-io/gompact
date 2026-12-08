@@ -33,6 +33,7 @@ type SystemTransactionState struct {
 	RewardBalances   NightAddressBalances
 	BridgeBalances   NightAddressBalances
 	ReplayProtection ReplayProtectionState
+	Dust             DustState
 }
 
 // NewSystemTransactionState returns initialized aggregate system-transaction
@@ -54,6 +55,7 @@ func NewSystemTransactionState(
 		RewardBalances:   NewNightAddressBalances(),
 		BridgeBalances:   NewNightAddressBalances(),
 		ReplayProtection: NewReplayProtectionState(),
+		Dust:             NewDustState(),
 	}
 }
 
@@ -111,6 +113,14 @@ func ApplySystemTransaction(
 				invalidSystemTransactionApplication(transaction)
 		}
 		next, err = applyAggregateScalarPool(next, *value)
+	case CNightGeneratesDustUpdateSystemTransaction:
+		next.Dust, err = ApplyDustUpdateSystemTransaction(next.Dust, value)
+	case *CNightGeneratesDustUpdateSystemTransaction:
+		if value == nil {
+			return SystemTransactionState{},
+				invalidSystemTransactionApplication(transaction)
+		}
+		next.Dust, err = ApplyDustUpdateSystemTransaction(next.Dust, *value)
 	default:
 		return SystemTransactionState{},
 			invalidSystemTransactionApplication(transaction)
@@ -222,6 +232,13 @@ func validateSystemTransactionState(state *SystemTransactionState) error {
 			err,
 		)
 	}
+	if err := validateDustState(&state.Dust); err != nil {
+		return fmt.Errorf(
+			"%w: DUST: %w",
+			ErrInvalidSystemTransactionState,
+			err,
+		)
+	}
 	return nil
 }
 
@@ -231,6 +248,7 @@ func cloneSystemTransactionState(
 	state.RewardBalances = cloneNightAddressBalances(&state.RewardBalances)
 	state.BridgeBalances = cloneNightAddressBalances(&state.BridgeBalances)
 	state.ReplayProtection = cloneReplayProtectionState(&state.ReplayProtection)
+	state.Dust = cloneDustState(state.Dust)
 	return state
 }
 

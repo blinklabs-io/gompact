@@ -49,3 +49,32 @@ func TestDownstreamSystemTransactionAPI(t *testing.T) {
 		t.Fatalf("pool state = %#v", next)
 	}
 }
+
+func TestDownstreamDustStateAPI(t *testing.T) {
+	var nonce ledger8.DustInitialNonce
+	for index := range nonce {
+		nonce[index] = 0x11
+	}
+	state := ledger8.NewDustState()
+	next, err := ledger8.ApplyDustUpdateSystemTransaction(
+		state,
+		ledger8.CNightGeneratesDustUpdateSystemTransaction{
+			Events: []ledger8.DustUpdateEvent{{
+				Value:  ledger8.AmountFromUint64(5),
+				Owner:  ledger8.DustPublicKey{3},
+				Time:   7,
+				Action: ledger8.CreateDustUpdate,
+				Nonce:  nonce,
+			}},
+		},
+	)
+	if err != nil {
+		t.Fatalf("apply DUST update: %v", err)
+	}
+	info, ok := next.GenerationInfo(nonce)
+	if next.CommitmentFirstFree() != 1 ||
+		next.GenerationFirstFree() != 1 || !ok ||
+		info.DestructionTime != ledger8.Timestamp(^uint64(0)) {
+		t.Fatalf("DUST state = %#v, info = %#v, %v", next, info, ok)
+	}
+}
