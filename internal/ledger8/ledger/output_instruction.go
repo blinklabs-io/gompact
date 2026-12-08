@@ -32,6 +32,23 @@ func ParseOutputInstructionUnshielded(
 	data []byte,
 ) (OutputInstructionUnshielded, error) {
 	reader := serialize.NewReader(data)
+	value, err := readOutputInstructionUnshielded(reader)
+	if err != nil {
+		return OutputInstructionUnshielded{}, err
+	}
+	if err := reader.Done(); err != nil {
+		return OutputInstructionUnshielded{}, fmt.Errorf(
+			"%w: %w",
+			ErrInvalidUnshieldedOutputInstruction,
+			err,
+		)
+	}
+	return value, nil
+}
+
+func readOutputInstructionUnshielded(
+	reader *serialize.Reader,
+) (OutputInstructionUnshielded, error) {
 	amountBytes, err := reader.ScaleBigInt(coin.AmountSize)
 	if err != nil {
 		return OutputInstructionUnshielded{}, fmt.Errorf(
@@ -76,13 +93,6 @@ func ParseOutputInstructionUnshielded(
 	if err != nil {
 		return OutputInstructionUnshielded{}, fmt.Errorf(
 			"%w: nonce: %w",
-			ErrInvalidUnshieldedOutputInstruction,
-			err,
-		)
-	}
-	if err := reader.Done(); err != nil {
-		return OutputInstructionUnshielded{}, fmt.Errorf(
-			"%w: %w",
 			ErrInvalidUnshieldedOutputInstruction,
 			err,
 		)
