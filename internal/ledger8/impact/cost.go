@@ -93,6 +93,8 @@ type CostModel struct {
 	Pop                                   CostDuration
 	PopeqConstant                         CostDuration
 	PopeqCoeffValueSize                   CostDuration
+	PopeqCachedConstant                   CostDuration
+	PopeqCachedCoeffValueSize             CostDuration
 	Addi                                  CostDuration
 	Subi                                  CostDuration
 	PushNull                              CostDuration
@@ -113,6 +115,8 @@ type CostModel struct {
 	Sub                                   CostDuration
 	ConcatConstant                        CostDuration
 	ConcatCoeffTotalSize                  CostDuration
+	ConcatCachedConstant                  CostDuration
+	ConcatCachedCoeffTotalSize            CostDuration
 	MemberConstant                        CostDuration
 	MemberCoeffKeySize                    CostDuration
 	MemberCoeffContainerLogSize           CostDuration
@@ -122,6 +126,12 @@ type CostModel struct {
 	RemBMTConstant                        CostDuration
 	RemBMTCoeffKeySize                    CostDuration
 	RemBMTCoeffContainerLogSize           CostDuration
+	RemCachedMapConstant                  CostDuration
+	RemCachedMapCoeffKeySize              CostDuration
+	RemCachedMapCoeffContainerLogSize     CostDuration
+	RemCachedBMTConstant                  CostDuration
+	RemCachedBMTCoeffKeySize              CostDuration
+	RemCachedBMTCoeffContainerLogSize     CostDuration
 	DupConstant                           CostDuration
 	DupCoeffArg                           CostDuration
 	SwapConstant                          CostDuration
@@ -169,6 +179,22 @@ type CostModel struct {
 	InsCachedBMTCoeffContainerLogSize     CostDuration
 	InsCachedArray                        CostDuration
 	Ckpt                                  CostDuration
+	SignatureVerifyConstant               CostDuration
+	SignatureVerifyCoeffSize              CostDuration
+	PedersenValid                         CostDuration
+	VerifierKeyLoad                       CostDuration
+	ProofVerifyConstant                   CostDuration
+	ProofVerifyCoeffSize                  CostDuration
+	HashToCurve                           CostDuration
+	ECAdd                                 CostDuration
+	ECMul                                 CostDuration
+	TransientHash                         CostDuration
+	GetWritesConstant                     CostDuration
+	GetWritesCoeffKeysAddedSize           CostDuration
+	UpdateRCMapConstant                   CostDuration
+	UpdateRCMapCoeffKeysAddedSize         CostDuration
+	GcRCMapConstant                       CostDuration
+	GcRCMapCoeffKeysRemovedSize           CostDuration
 	ReadTimeBatched4K                     CostDuration
 	ReadTimeSynchronous4K                 CostDuration
 }
@@ -177,23 +203,33 @@ type CostModel struct {
 func InitialCostModel() CostModel {
 	return CostModel{
 		ReadTimeBatched4K: batched4KReadTime, ReadTimeSynchronous4K: synchronous4KReadTime,
-		Pop: 574527, Root: 777264,
+		PedersenValid: 178190334,
+		Pop:           574527, Root: 777264,
 		ConcatConstant: 1283125, ConcatCoeffTotalSize: 446,
+		ConcatCachedConstant: 1293753, ConcatCachedCoeffTotalSize: 447,
+		RemCachedMapConstant: 2530191, RemCachedMapCoeffContainerLogSize: 927358, RemCachedMapCoeffKeySize: 2176,
+		RemCachedBMTConstant: 1771176, RemCachedBMTCoeffContainerLogSize: 51448725, RemCachedBMTCoeffKeySize: 0,
 		TypeBMT: 749668, TypeNull: 647378, TypeArray: 583371, TypeMap: 627432, TypeCell: 757159,
+		TransientHash:     52808019,
+		GetWritesConstant: 19261586, GetWritesCoeffKeysAddedSize: 789174,
 		JmpConstant: 54347, JmpCoeffArg: 3,
 		Sub:            1057552,
 		MemberConstant: 2186970, MemberCoeffKeySize: 1196, MemberCoeffContainerLogSize: 1451,
 		PushArray: 737159, PushMap: 5763641, PushCell: 235744, PushBMT: 238126, PushNull: 624886,
+		ProofVerifyConstant: 5825105409, ProofVerifyCoeffSize: 3309321,
 		Lt: 1004706, Subi: 817066,
+		HashToCurve:          236027131,
 		InsCachedArray:       8277527,
 		InsCachedMapConstant: 12219353, InsCachedMapCoeffKeySize: 2177, InsCachedMapCoeffContainerLogSize: 1112945,
 		InsCachedBMTConstant: 2866434, InsCachedBMTCoeffKeySize: 0, InsCachedBMTCoeffContainerLogSize: 51322518,
+		GcRCMapConstant: 0, GcRCMapCoeffKeysRemovedSize: 40271665,
 		LogArrayConstant: 610437, LogArrayCoeffValueSize: 18027,
 		LogBMTConstant: 303821, LogBMTCoeffValueSize: 1,
 		LogCellConstant: 314563, LogCellCoeffValueSize: 0,
 		LogNullConstant: 155124, LogNullCoeffValueSize: 0,
 		LogMapConstant: 1819826, LogMapCoeffValueSize: 0,
 		Ckpt: 69432, Eq: 1006414, Addi: 816807,
+		PopeqCachedConstant: 383608, PopeqCachedCoeffValueSize: 14,
 		InsArray:       8290200,
 		InsBMTConstant: 2961202, InsBMTCoeffKeySize: 0, InsBMTCoeffContainerLogSize: 51303653,
 		InsMapConstant: 12018964, InsMapCoeffKeySize: 1268, InsMapCoeffContainerLogSize: 1191323,
@@ -202,6 +238,7 @@ func InitialCostModel() CostModel {
 		IdxBMTConstant: 3370862, IdxBMTCoeffContainerLogSize: 4721, IdxBMTCoeffKeySize: 0,
 		IdxMapConstant: 3950157, IdxMapCoeffKeySize: 2710, IdxMapCoeffContainerLogSize: 771,
 		IdxArray:     3499242,
+		ECAdd:        232259,
 		SwapConstant: 1076337, SwapCoeffArg: 452216,
 		RemBMTConstant: 1232736, RemBMTCoeffContainerLogSize: 51494566, RemBMTCoeffKeySize: 0,
 		RemMapConstant: 2636844, RemMapCoeffKeySize: 2244, RemMapCoeffContainerLogSize: 927384,
@@ -210,10 +247,12 @@ func InitialCostModel() CostModel {
 		IdxPushArray:       4206480,
 		IdxPushBMTConstant: 3582794, IdxPushBMTCoeffContainerLogSize: 5227, IdxPushBMTCoeffKeySize: 0,
 		IdxPushMapConstant: 4790418, IdxPushMapCoeffKeySize: 2942, IdxPushMapCoeffContainerLogSize: 0,
+		SignatureVerifyConstant: 59433142, SignatureVerifyCoeffSize: 391,
 		PopeqConstant: 385050, PopeqCoeffValueSize: 15,
 		IdxCachedBMTConstant: 3042703, IdxCachedBMTCoeffKeySize: 0, IdxCachedBMTCoeffContainerLogSize: 6069,
 		IdxCachedArray:       3403868,
 		IdxCachedMapConstant: 3788871, IdxCachedMapCoeffKeySize: 2676, IdxCachedMapCoeffContainerLogSize: 1408,
+		UpdateRCMapConstant: 1055224883, UpdateRCMapCoeffKeysAddedSize: 24633794,
 		BranchConstant: 314875, BranchCoeffArg: 8,
 		PushStorageArray: 742982, PushStorageBMT: 245902, PushStorageCell: 235886, PushStorageMap: 1005698, PushStorageNull: 146496,
 		IdxPushCachedMapConstant: 4634201, IdxPushCachedMapCoeffKeySize: 2953, IdxPushCachedMapCoeffContainerLogSize: 1779,
@@ -221,7 +260,9 @@ func InitialCostModel() CostModel {
 		IdxPushCachedArray: 4172169,
 		Add:                1061118,
 		DupConstant:        1544062, DupCoeffArg: 455427,
-		SizeMap: 1600393, SizeArray: 1350226, SizeBMT: 725665,
+		ECMul:           85079549,
+		VerifierKeyLoad: 3407439241,
+		SizeMap:         1600393, SizeArray: 1350226, SizeBMT: 725665,
 	}
 }
 
