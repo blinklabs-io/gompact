@@ -94,7 +94,7 @@ func TestDownstreamClaimRewardsAPI(t *testing.T) {
 	}
 	transaction := ledger8.ClaimRewardsTransaction{
 		NetworkID: "net",
-		Value:     ledger8.AmountFromUint64(65),
+		Value:     ledger8.AmountFromUint64(14_077),
 		Owner:     owner,
 		Nonce:     ledger8.Nonce{1},
 		Kind:      ledger8.RewardClaim,
@@ -138,7 +138,7 @@ func TestDownstreamClaimRewardsAPI(t *testing.T) {
 	address := ledger8.UserAddressFromVerifyingKey(transaction.Owner)
 	if err := state.RewardBalances.Set(
 		address,
-		ledger8.AmountFromUint64(65),
+		ledger8.AmountFromUint64(14_077),
 	); err != nil {
 		t.Fatalf("set reward balance: %v", err)
 	}
@@ -148,12 +148,11 @@ func TestDownstreamClaimRewardsAPI(t *testing.T) {
 		&state,
 		&utxos,
 		100,
-		ledger8.AmountFromUint64(65),
 	)
 	if err != nil {
 		t.Fatalf("apply claim rewards transaction: %v", err)
 	}
-	if output.Value != ledger8.AmountFromUint64(65) ||
+	if output.Value != ledger8.AmountFromUint64(14_077) ||
 		output.Owner != address || utxos.Len() != 1 ||
 		state.RewardBalances.Len() != 0 ||
 		state.ReplayProtection.Len() != 1 {

@@ -228,6 +228,40 @@ func TestApplyClaimRewardsTransactionRejectsInvalidState(t *testing.T) {
 	}
 }
 
+func TestApplyClaimRewardsToSystemStateDerivesMinimum(t *testing.T) {
+	const claimed = 14_076
+	verified := testVerifiedClaimRewards(t, RewardClaim, claimed, 31)
+	address := coin.UserAddressFromVerifyingKey(verified.transaction.Owner)
+	state := NewSystemTransactionState(
+		InitialLedgerParameters(),
+		coin.Amount{},
+		coin.Amount{},
+		coin.Amount{},
+		coin.Amount{},
+	)
+	if err := state.RewardBalances.Set(
+		address,
+		coin.AmountFromUint64(claimed),
+	); err != nil {
+		t.Fatalf("set reward balance: %v", err)
+	}
+	utxos := NewUTXOState()
+	_, err := ApplyClaimRewardsToSystemState(verified, &state, &utxos, 100)
+	if !errors.Is(err, ErrClaimRewardsTooSmall) {
+		t.Fatalf("error = %v, want %v", err, ErrClaimRewardsTooSmall)
+	}
+	if got, ok := state.RewardBalances.Balance(address); !ok || got != coin.AmountFromUint64(claimed) ||
+		utxos.Len() != 0 || state.ReplayProtection.Len() != 0 {
+		t.Fatalf(
+			"state changed: balance %#v/%v, lengths %d/%d",
+			got,
+			ok,
+			utxos.Len(),
+			state.ReplayProtection.Len(),
+		)
+	}
+}
+
 func testVerifiedClaimRewards(
 	t *testing.T,
 	kind ClaimKind,

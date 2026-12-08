@@ -26,7 +26,6 @@ func ApplyClaimRewardsToSystemState(
 	state *SystemTransactionState,
 	utxos *UTXOState,
 	blockTime Timestamp,
-	minimumReward coin.Amount,
 ) (UTXO, error) {
 	if state == nil {
 		return UTXO{}, ErrInvalidSystemTransactionState
@@ -46,7 +45,7 @@ func ApplyClaimRewardsToSystemState(
 		&state.ReplayProtection,
 		blockTime,
 		globalTTL,
-		minimumReward,
+		state.Parameters.MinimumClaimableRewards(),
 	)
 }
 

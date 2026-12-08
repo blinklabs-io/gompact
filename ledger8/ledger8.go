@@ -323,13 +323,11 @@ func ApplyClaimRewardsTransaction(
 	state *SystemTransactionState,
 	utxos *UTXOState,
 	blockTime Timestamp,
-	minimumReward Amount,
 ) (UTXO, error) {
 	return ledger.ApplyClaimRewardsToSystemState(
 		verified,
 		state,
 		utxos,
 		blockTime,
-		minimumReward,
 	)
 }
