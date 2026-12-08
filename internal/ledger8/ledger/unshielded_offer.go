@@ -118,19 +118,7 @@ func compareUTXOOutput(left, right UTXOOutput) int {
 }
 
 func compareAmount(left, right coin.Amount) int {
-	if left.High < right.High {
-		return -1
-	}
-	if left.High > right.High {
-		return 1
-	}
-	if left.Low < right.Low {
-		return -1
-	}
-	if left.Low > right.Low {
-		return 1
-	}
-	return 0
+	return left.Compare(right)
 }
 
 func compareUint32(left, right uint32) int {

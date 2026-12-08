@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	InfoSize          = IdentifierSize*2 + 16
+	InfoSize          = IdentifierSize*2 + AmountSize
 	QualifiedInfoSize = InfoSize + 8
 	InfoFieldSize     = 5
 )
