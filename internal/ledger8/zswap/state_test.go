@@ -4,6 +4,7 @@
 package zswap
 
 import (
+	"encoding/binary"
 	"errors"
 	"testing"
 
@@ -15,7 +16,9 @@ import (
 func TestStateAppliesOfferRustRoot(t *testing.T) {
 	state := NewState()
 	blankRoot := state.TreeRoot()
-	if err := state.PostBlockUpdate(100); err != nil {
+	var err error
+	state, err = state.PostBlockUpdate(100, testDuration(3600))
+	if err != nil {
 		t.Fatalf("PostBlockUpdate(): %v", err)
 	}
 	nullifier0 := testNullifier(64)
@@ -68,7 +71,9 @@ func TestStateAppliesOfferRustRoot(t *testing.T) {
 
 func TestStateRejectsOfferAtomically(t *testing.T) {
 	state := NewState()
-	if err := state.PostBlockUpdate(0); err != nil {
+	var err error
+	state, err = state.PostBlockUpdate(0, testDuration(3600))
+	if err != nil {
 		t.Fatalf("PostBlockUpdate(): %v", err)
 	}
 	root := state.TreeRoot()
@@ -147,7 +152,9 @@ func TestStateRejectsOfferAtomically(t *testing.T) {
 func TestStateHistoricalRootWindow(t *testing.T) {
 	state := NewState()
 	blankRoot := state.TreeRoot()
-	if err := state.PostBlockUpdate(0); err != nil {
+	var err error
+	state, err = state.PostBlockUpdate(0, testDuration(10))
+	if err != nil {
 		t.Fatalf("PostBlockUpdate(0): %v", err)
 	}
 	if _, err := state.ApplyOffer(testVerifiedOffer(t, Offer{
@@ -156,13 +163,15 @@ func TestStateHistoricalRootWindow(t *testing.T) {
 		t.Fatalf("ApplyOffer(): %v", err)
 	}
 	currentRoot := state.TreeRoot()
-	if err := state.PostBlockUpdate(RootRetentionSeconds); err != nil {
+	state, err = state.PostBlockUpdate(10, testDuration(10))
+	if err != nil {
 		t.Fatalf("PostBlockUpdate(retention): %v", err)
 	}
 	if !state.KnowsRoot(blankRoot) || !state.KnowsRoot(currentRoot) {
-		t.Fatalf("root exactly one hour old was pruned")
+		t.Fatalf("root exactly at the retention boundary was pruned")
 	}
-	if err := state.PostBlockUpdate(RootRetentionSeconds + 1); err != nil {
+	state, err = state.PostBlockUpdate(11, testDuration(10))
+	if err != nil {
 		t.Fatalf("PostBlockUpdate(retention+1): %v", err)
 	}
 	if state.KnowsRoot(blankRoot) || !state.KnowsRoot(currentRoot) {
@@ -171,7 +180,8 @@ func TestStateHistoricalRootWindow(t *testing.T) {
 
 	replacement := NewState()
 	replacedRoot := replacement.TreeRoot()
-	if err := replacement.PostBlockUpdate(10); err != nil {
+	replacement, err = replacement.PostBlockUpdate(10, testDuration(10))
+	if err != nil {
 		t.Fatalf("replacement PostBlockUpdate(): %v", err)
 	}
 	if _, err := replacement.ApplyOffer(testVerifiedOffer(t, Offer{
@@ -179,7 +189,8 @@ func TestStateHistoricalRootWindow(t *testing.T) {
 	}, 0)); err != nil {
 		t.Fatalf("replacement ApplyOffer(): %v", err)
 	}
-	if err := replacement.PostBlockUpdate(10); err != nil {
+	replacement, err = replacement.PostBlockUpdate(10, testDuration(10))
+	if err != nil {
 		t.Fatalf("replacement second PostBlockUpdate(): %v", err)
 	}
 	if replacement.KnowsRoot(replacedRoot) ||
@@ -188,12 +199,83 @@ func TestStateHistoricalRootWindow(t *testing.T) {
 	}
 }
 
+func TestStatePostBlockUpdateIsImmutable(t *testing.T) {
+	state := NewState()
+	root := state.TreeRoot()
+	updated, err := state.PostBlockUpdate(10, testDuration(10))
+	if err != nil {
+		t.Fatalf("PostBlockUpdate(): %v", err)
+	}
+	if state.KnowsRoot(root) {
+		t.Fatalf("PostBlockUpdate() mutated its receiver")
+	}
+	if !updated.KnowsRoot(root) {
+		t.Fatalf("PostBlockUpdate() did not retain the current root")
+	}
+}
+
+func TestStatePostBlockUpdateDurationSemantics(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		timestamp uint64
+		duration  [16]byte
+		want      uint64
+	}{
+		{
+			name:      "positive saturates at zero",
+			timestamp: 5,
+			duration:  testDuration(10),
+			want:      0,
+		},
+		{
+			name:      "negative adds magnitude",
+			timestamp: 5,
+			duration:  testDuration(-1),
+			want:      6,
+		},
+		{
+			name:      "positive i128 truncates to u64",
+			timestamp: 5,
+			duration:  testWideDuration(3, 1),
+			want:      2,
+		},
+		{
+			name:      "negative magnitude overflow saturates addition",
+			timestamp: 5,
+			duration:  testWideDuration(0, ^uint64(0)-1),
+			want:      ^uint64(0),
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := subtractRetentionDuration(
+				test.timestamp,
+				test.duration,
+			); got != test.want {
+				t.Fatalf("subtractRetentionDuration() = %d, want %d", got, test.want)
+			}
+		})
+	}
+
+	state := NewState()
+	root := state.TreeRoot()
+	updated, err := state.PostBlockUpdate(5, testDuration(-1))
+	if err != nil {
+		t.Fatalf("PostBlockUpdate(-1): %v", err)
+	}
+	if updated.KnowsRoot(root) {
+		t.Fatalf("negative retention did not prune the inserted root")
+	}
+}
+
 func TestStateRejectsInvalidAndFullState(t *testing.T) {
 	var zero State
 	if _, err := zero.ApplyOffer(VerifiedOffer{}); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("zero State ApplyOffer() error = %v", err)
 	}
-	if err := zero.PostBlockUpdate(0); !errors.Is(err, ErrInvalidState) {
+	if _, err := zero.PostBlockUpdate(
+		0,
+		testDuration(3600),
+	); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("zero State PostBlockUpdate() error = %v", err)
 	}
 
@@ -204,6 +286,22 @@ func TestStateRejectsInvalidAndFullState(t *testing.T) {
 	}, 0)); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("full State ApplyOffer() error = %v", err)
 	}
+}
+
+func testDuration(seconds int64) [16]byte {
+	var result [16]byte
+	binary.LittleEndian.PutUint64(result[:8], uint64(seconds))
+	if seconds < 0 {
+		binary.LittleEndian.PutUint64(result[8:], ^uint64(0))
+	}
+	return result
+}
+
+func testWideDuration(low, high uint64) [16]byte {
+	var result [16]byte
+	binary.LittleEndian.PutUint64(result[:8], low)
+	binary.LittleEndian.PutUint64(result[8:], high)
+	return result
 }
 
 func testNullifier(start byte) coin.Nullifier {

@@ -4,6 +4,7 @@
 package zswap
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -11,10 +12,7 @@ import (
 	ledgercrypto "github.com/blinklabs-io/gompact/internal/ledger8/crypto"
 )
 
-const (
-	TreeHeight           = 32
-	RootRetentionSeconds = 3600
-)
+const TreeHeight = 32
 
 var (
 	ErrInvalidState             = errors.New("invalid ledger-8 Zswap state")
@@ -24,8 +22,7 @@ var (
 )
 
 // State tracks the global Ledger-8 shielded commitment tree and spend set.
-// It is mutated by ApplyOffer and PostBlockUpdate and is not safe for
-// concurrent use.
+// ApplyOffer mutates it, so a State is not safe for concurrent use.
 type State struct {
 	initialized     bool
 	tree            ledgercrypto.MerkleTree
@@ -223,26 +220,85 @@ func (state *State) ApplyOffer(
 	}, nil
 }
 
-// PostBlockUpdate records the current root at timestamp and removes roots
-// older than one hour. A root exactly one hour old remains valid.
-func (state *State) PostBlockUpdate(timestamp uint64) error {
+// PostBlockUpdate returns a state with the current root recorded at timestamp
+// and roots older than retentionDuration removed. A root exactly at the
+// retention boundary remains valid.
+func (state State) PostBlockUpdate(
+	timestamp uint64,
+	retentionDuration [16]byte,
+) (State, error) {
 	if err := state.validate(); err != nil {
-		return err
+		return State{}, err
 	}
-	if previous, ok := state.rootsByTime[timestamp]; ok {
-		state.removeHistoricalRoot(previous)
+	next := cloneState(state)
+	if previous, ok := next.rootsByTime[timestamp]; ok {
+		next.removeHistoricalRoot(previous)
 	}
-	root := state.tree.Root()
-	state.rootsByTime[timestamp] = root
-	state.historicalRoots[root]++
-	cutoff := timestamp - min(timestamp, RootRetentionSeconds)
-	for recordedAt, recordedRoot := range state.rootsByTime {
+	root := next.tree.Root()
+	next.rootsByTime[timestamp] = root
+	next.historicalRoots[root]++
+	cutoff := subtractRetentionDuration(timestamp, retentionDuration)
+	for recordedAt, recordedRoot := range next.rootsByTime {
 		if recordedAt < cutoff {
-			delete(state.rootsByTime, recordedAt)
-			state.removeHistoricalRoot(recordedRoot)
+			delete(next.rootsByTime, recordedAt)
+			next.removeHistoricalRoot(recordedRoot)
 		}
 	}
-	return nil
+	return next, nil
+}
+
+func cloneState(state State) State {
+	result := state
+	result.commitments = make(map[coin.Commitment]uint64, len(state.commitments))
+	for commitment, index := range state.commitments {
+		result.commitments[commitment] = index
+	}
+	result.nullifiers = make(map[coin.Nullifier]struct{}, len(state.nullifiers))
+	for nullifier := range state.nullifiers {
+		result.nullifiers[nullifier] = struct{}{}
+	}
+	result.rootsByTime = make(
+		map[uint64]ledgercrypto.MerkleTreeDigest,
+		len(state.rootsByTime),
+	)
+	for timestamp, root := range state.rootsByTime {
+		result.rootsByTime[timestamp] = root
+	}
+	result.historicalRoots = make(
+		map[ledgercrypto.MerkleTreeDigest]uint64,
+		len(state.historicalRoots),
+	)
+	for root, count := range state.historicalRoots {
+		result.historicalRoots[root] = count
+	}
+	return result
+}
+
+func subtractRetentionDuration(
+	timestamp uint64,
+	duration [16]byte,
+) uint64 {
+	low := binary.LittleEndian.Uint64(duration[:8])
+	high := binary.LittleEndian.Uint64(duration[8:])
+	if duration[15]&0x80 == 0 {
+		if low > timestamp {
+			return 0
+		}
+		return timestamp - low
+	}
+	seconds := ^low + 1
+	if high != ^uint64(0) || low == 0 {
+		seconds = ^uint64(0)
+	}
+	return saturatingTimestampAdd(timestamp, seconds)
+}
+
+func saturatingTimestampAdd(timestamp, seconds uint64) uint64 {
+	const maxUint64 = ^uint64(0)
+	if seconds > maxUint64-timestamp {
+		return maxUint64
+	}
+	return timestamp + seconds
 }
 
 func (state *State) validate() error {
