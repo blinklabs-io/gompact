@@ -95,6 +95,15 @@ func TestDownstreamDustStateAPI(t *testing.T) {
 		info.DestructionTime != ledger8.Timestamp(^uint64(0)) {
 		t.Fatalf("DUST state = %#v, info = %#v, %v", next, info, ok)
 	}
+	var commitmentRoot ledger8.MerkleTreeDigest = next.CommitmentRoot()
+	next, err = next.PostBlockUpdate(10, ledger8.DurationFromSeconds(20))
+	if err != nil {
+		t.Fatalf("post-block DUST update: %v", err)
+	}
+	historicalRoot, ok := next.CommitmentRootAt(11)
+	if !ok || !historicalRoot.Equal(commitmentRoot) {
+		t.Fatalf("historical DUST commitment root = %x, %v", historicalRoot, ok)
+	}
 }
 
 func TestDownstreamClaimRewardsAPI(t *testing.T) {

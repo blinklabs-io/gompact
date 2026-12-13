@@ -150,6 +150,204 @@ func TestApplyDustUpdateSystemTransactionIgnoresUnknownDestroy(t *testing.T) {
 	}
 }
 
+func TestDustStatePostBlockUpdate(t *testing.T) {
+	initial := NewDustState()
+	blankCommitment := initial.CommitmentRoot()
+	blankGeneration := initial.GenerationRoot()
+	updated, err := initial.PostBlockUpdate(10, DurationFromSeconds(10))
+	if err != nil {
+		t.Fatalf("PostBlockUpdate(10): %v", err)
+	}
+	assertDustHistoricalRoot(
+		t,
+		updated.CommitmentRootAt,
+		9,
+		ledgercrypto.MerkleTreeDigest{},
+		false,
+	)
+	assertDustHistoricalRoot(
+		t,
+		updated.CommitmentRootAt,
+		10,
+		blankCommitment,
+		true,
+	)
+	assertDustHistoricalRoot(
+		t,
+		updated.GenerationRootAt,
+		11,
+		blankGeneration,
+		true,
+	)
+	if _, ok := initial.CommitmentRootAt(10); ok {
+		t.Fatal("post-block update mutated the original state")
+	}
+
+	created, err := ApplyDustUpdateSystemTransaction(
+		updated,
+		CNightGeneratesDustUpdateSystemTransaction{
+			Events: []DustUpdateEvent{{
+				Value:  coin.AmountFromUint64(5),
+				Owner:  DustPublicKey{3},
+				Time:   11,
+				Action: CreateDustUpdate,
+				Nonce:  repeatedDustInitialNonce(0x33),
+			}},
+		},
+	)
+	if err != nil {
+		t.Fatalf("create DUST: %v", err)
+	}
+	createdCommitment := created.CommitmentRoot()
+	createdGeneration := created.GenerationRoot()
+	created, err = created.PostBlockUpdate(20, DurationFromSeconds(10))
+	if err != nil {
+		t.Fatalf("PostBlockUpdate(20): %v", err)
+	}
+	assertDustHistoricalRoot(
+		t,
+		created.CommitmentRootAt,
+		19,
+		blankCommitment,
+		true,
+	)
+	assertDustHistoricalRoot(
+		t,
+		created.CommitmentRootAt,
+		20,
+		createdCommitment,
+		true,
+	)
+	assertDustHistoricalRoot(
+		t,
+		created.GenerationRootAt,
+		20,
+		createdGeneration,
+		true,
+	)
+
+	created, err = created.PostBlockUpdate(21, DurationFromSeconds(10))
+	if err != nil {
+		t.Fatalf("PostBlockUpdate(21): %v", err)
+	}
+	assertDustHistoricalRoot(
+		t,
+		created.CommitmentRootAt,
+		19,
+		ledgercrypto.MerkleTreeDigest{},
+		false,
+	)
+	assertDustHistoricalRoot(
+		t,
+		created.CommitmentRootAt,
+		21,
+		createdCommitment,
+		true,
+	)
+	if err := validateDustState(&created); err != nil {
+		t.Fatalf("post-block state is invalid: %v", err)
+	}
+}
+
+func TestDustStatePostBlockUpdateReplacesTimestamp(t *testing.T) {
+	state := NewDustState()
+	blankCommitment := state.CommitmentRoot()
+	state, err := state.PostBlockUpdate(10, DurationFromSeconds(10))
+	if err != nil {
+		t.Fatalf("initial PostBlockUpdate(): %v", err)
+	}
+	state, err = ApplyDustUpdateSystemTransaction(
+		state,
+		CNightGeneratesDustUpdateSystemTransaction{
+			Events: []DustUpdateEvent{{
+				Value:  coin.AmountFromUint64(5),
+				Owner:  DustPublicKey{3},
+				Time:   10,
+				Action: CreateDustUpdate,
+				Nonce:  repeatedDustInitialNonce(0x44),
+			}},
+		},
+	)
+	if err != nil {
+		t.Fatalf("create DUST: %v", err)
+	}
+	state, err = state.PostBlockUpdate(10, DurationFromSeconds(10))
+	if err != nil {
+		t.Fatalf("replacement PostBlockUpdate(): %v", err)
+	}
+	root, ok := state.CommitmentRootAt(10)
+	if !ok || !root.Equal(state.CommitmentRoot()) ||
+		root.Equal(blankCommitment) {
+		t.Fatal("same-timestamp root was not replaced")
+	}
+	if err := validateDustState(&state); err != nil {
+		t.Fatalf("replacement state is invalid: %v", err)
+	}
+}
+
+func TestDustStatePostBlockUpdateDurationSemantics(t *testing.T) {
+	state := NewDustState()
+	state, err := state.PostBlockUpdate(5, DurationFromSeconds(10))
+	if err != nil {
+		t.Fatalf("saturating PostBlockUpdate(): %v", err)
+	}
+	if _, ok := state.CommitmentRootAt(5); !ok {
+		t.Fatal("positive duration did not saturate the cutoff at zero")
+	}
+	state, err = state.PostBlockUpdate(6, DurationFromSeconds(-1))
+	if err != nil {
+		t.Fatalf("negative-duration PostBlockUpdate(): %v", err)
+	}
+	if _, ok := state.CommitmentRootAt(6); ok {
+		t.Fatal("negative duration did not move the cutoff into the future")
+	}
+
+	var zero DustState
+	if _, err := zero.PostBlockUpdate(
+		0,
+		DurationFromSeconds(0),
+	); !errors.Is(err, ErrInvalidDustState) {
+		t.Fatalf("zero state PostBlockUpdate() error = %v", err)
+	}
+}
+
+func TestSubtractDurationFromTimestampMatchesRustCasts(t *testing.T) {
+	positiveAboveUint64 := Duration{0: 2, 8: 1}
+	negativeUint64Overflow := Duration{}
+	for index := 8; index < len(negativeUint64Overflow); index++ {
+		negativeUint64Overflow[index] = 0xff
+	}
+	testCases := []struct {
+		name      string
+		timestamp Timestamp
+		duration  Duration
+		want      Timestamp
+	}{
+		{
+			name:      "positive i128 truncates to low u64",
+			timestamp: 10,
+			duration:  positiveAboveUint64,
+			want:      8,
+		},
+		{
+			name:      "negative magnitude above u64 saturates",
+			timestamp: 10,
+			duration:  negativeUint64Overflow,
+			want:      Timestamp(^uint64(0)),
+		},
+	}
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			if got := subtractDurationFromTimestamp(
+				test.timestamp,
+				test.duration,
+			); got != test.want {
+				t.Fatalf("cutoff = %d, want %d", got, test.want)
+			}
+		})
+	}
+}
+
 func TestApplyDustUpdateSystemTransactionRejectsInvalidAtomically(
 	t *testing.T,
 ) {
@@ -235,5 +433,26 @@ func assertDustHex(t *testing.T, got []byte, want string) {
 	}
 	if !bytes.Equal(got, wantBytes) {
 		t.Fatalf("value = %x, want %x", got, wantBytes)
+	}
+}
+
+func assertDustHistoricalRoot(
+	t *testing.T,
+	lookup func(Timestamp) (ledgercrypto.MerkleTreeDigest, bool),
+	timestamp Timestamp,
+	want ledgercrypto.MerkleTreeDigest,
+	wantOK bool,
+) {
+	t.Helper()
+	got, ok := lookup(timestamp)
+	if ok != wantOK || !got.Equal(want) {
+		t.Fatalf(
+			"root at %d = %x, %v, want %x, %v",
+			timestamp,
+			got,
+			ok,
+			want,
+			wantOK,
+		)
 	}
 }

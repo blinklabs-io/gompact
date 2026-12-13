@@ -4,6 +4,7 @@
 package ledger
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -37,6 +38,11 @@ type dustGenerationUniquenessInfo struct {
 	Nonce DustInitialNonce
 }
 
+type dustRootHistory struct {
+	byTime map[Timestamp]ledgercrypto.MerkleTreeDigest
+	counts map[ledgercrypto.MerkleTreeDigest]uint64
+}
+
 // DustState tracks the DUST commitment and NIGHT generation trees changed by
 // DUST update system transactions.
 type DustState struct {
@@ -48,6 +54,8 @@ type DustState struct {
 	generationSet       map[dustGenerationUniquenessInfo]struct{}
 	nightIndices        map[DustInitialNonce]uint64
 	generationInfo      map[uint64]DustGenerationInfo
+	commitmentHistory   dustRootHistory
+	generationHistory   dustRootHistory
 }
 
 // NewDustState returns empty initialized ledger-8 DUST state.
@@ -67,6 +75,14 @@ func NewDustState() DustState {
 		generationSet:  make(map[dustGenerationUniquenessInfo]struct{}),
 		nightIndices:   make(map[DustInitialNonce]uint64),
 		generationInfo: make(map[uint64]DustGenerationInfo),
+		commitmentHistory: dustRootHistory{
+			byTime: make(map[Timestamp]ledgercrypto.MerkleTreeDigest),
+			counts: make(map[ledgercrypto.MerkleTreeDigest]uint64),
+		},
+		generationHistory: dustRootHistory{
+			byTime: make(map[Timestamp]ledgercrypto.MerkleTreeDigest),
+			counts: make(map[ledgercrypto.MerkleTreeDigest]uint64),
+		},
 	}
 }
 
@@ -84,6 +100,52 @@ func (state *DustState) GenerationRoot() ledgercrypto.MerkleTreeDigest {
 		return ledgercrypto.MerkleTreeDigest{}
 	}
 	return state.generationTree.Root()
+}
+
+// CommitmentRootAt returns the DUST commitment root recorded at timestamp, or
+// the most recent root before timestamp.
+func (state *DustState) CommitmentRootAt(
+	timestamp Timestamp,
+) (ledgercrypto.MerkleTreeDigest, bool) {
+	if state == nil {
+		return ledgercrypto.MerkleTreeDigest{}, false
+	}
+	return state.commitmentHistory.get(timestamp)
+}
+
+// GenerationRootAt returns the DUST generation root recorded at timestamp, or
+// the most recent root before timestamp.
+func (state *DustState) GenerationRootAt(
+	timestamp Timestamp,
+) (ledgercrypto.MerkleTreeDigest, bool) {
+	if state == nil {
+		return ledgercrypto.MerkleTreeDigest{}, false
+	}
+	return state.generationHistory.get(timestamp)
+}
+
+// PostBlockUpdate records the current DUST roots at blockTime and removes
+// roots recorded before the active global-TTL window.
+func (state DustState) PostBlockUpdate(
+	blockTime Timestamp,
+	globalTTL Duration,
+) (DustState, error) {
+	if err := validateDustState(&state); err != nil {
+		return DustState{}, err
+	}
+	next := cloneDustState(state)
+	cutoff := subtractDurationFromTimestamp(blockTime, globalTTL)
+	next.commitmentHistory.insertAndPrune(
+		blockTime,
+		next.commitmentTree.Root(),
+		cutoff,
+	)
+	next.generationHistory.insertAndPrune(
+		blockTime,
+		next.generationTree.Root(),
+		cutoff,
+	)
+	return next, nil
 }
 
 // CommitmentFirstFree returns the next DUST commitment-tree index.
@@ -329,7 +391,9 @@ func validateDustState(state *DustState) error {
 		state.commitmentTree.Height() != dustTreeHeight ||
 		state.generationTree.Height() != dustTreeHeight ||
 		state.generationSet == nil || state.nightIndices == nil ||
-		state.generationInfo == nil {
+		state.generationInfo == nil ||
+		!state.commitmentHistory.valid() ||
+		!state.generationHistory.valid() {
 		return ErrInvalidDustState
 	}
 	return nil
@@ -360,5 +424,115 @@ func cloneDustState(state DustState) DustState {
 	for index, info := range generationInfo {
 		state.generationInfo[index] = info
 	}
+	state.commitmentHistory = state.commitmentHistory.clone()
+	state.generationHistory = state.generationHistory.clone()
 	return state
+}
+
+func (history *dustRootHistory) get(
+	timestamp Timestamp,
+) (ledgercrypto.MerkleTreeDigest, bool) {
+	if history == nil {
+		return ledgercrypto.MerkleTreeDigest{}, false
+	}
+	var (
+		result     ledgercrypto.MerkleTreeDigest
+		resultTime Timestamp
+		found      bool
+	)
+	for recordedAt, root := range history.byTime {
+		if recordedAt <= timestamp && (!found || recordedAt > resultTime) {
+			result = root
+			resultTime = recordedAt
+			found = true
+		}
+	}
+	return result, found
+}
+
+func (history *dustRootHistory) insertAndPrune(
+	timestamp Timestamp,
+	root ledgercrypto.MerkleTreeDigest,
+	cutoff Timestamp,
+) {
+	if previous, ok := history.byTime[timestamp]; ok {
+		history.remove(previous)
+	}
+	history.byTime[timestamp] = root
+	history.counts[root]++
+	for recordedAt, recordedRoot := range history.byTime {
+		if recordedAt < cutoff {
+			delete(history.byTime, recordedAt)
+			history.remove(recordedRoot)
+		}
+	}
+}
+
+func (history *dustRootHistory) remove(
+	root ledgercrypto.MerkleTreeDigest,
+) {
+	count := history.counts[root]
+	if count <= 1 {
+		delete(history.counts, root)
+		return
+	}
+	history.counts[root] = count - 1
+}
+
+func (history *dustRootHistory) valid() bool {
+	if history == nil || history.byTime == nil || history.counts == nil {
+		return false
+	}
+	counts := make(map[ledgercrypto.MerkleTreeDigest]uint64)
+	for _, root := range history.byTime {
+		counts[root]++
+	}
+	if len(counts) != len(history.counts) {
+		return false
+	}
+	for root, count := range counts {
+		if history.counts[root] != count {
+			return false
+		}
+	}
+	return true
+}
+
+func (history dustRootHistory) clone() dustRootHistory {
+	result := dustRootHistory{
+		byTime: make(
+			map[Timestamp]ledgercrypto.MerkleTreeDigest,
+			len(history.byTime),
+		),
+		counts: make(
+			map[ledgercrypto.MerkleTreeDigest]uint64,
+			len(history.counts),
+		),
+	}
+	for timestamp, root := range history.byTime {
+		result.byTime[timestamp] = root
+	}
+	for root, count := range history.counts {
+		result.counts[root] = count
+	}
+	return result
+}
+
+func subtractDurationFromTimestamp(
+	timestamp Timestamp,
+	duration Duration,
+) Timestamp {
+	low := binary.LittleEndian.Uint64(duration[:8])
+	high := binary.LittleEndian.Uint64(duration[8:])
+	if duration[15]&0x80 == 0 {
+		if low > uint64(timestamp) {
+			return 0
+		}
+		return timestamp - Timestamp(low)
+	}
+	seconds := ^low + 1
+	if high != ^uint64(0) || low == 0 {
+		seconds = ^uint64(0)
+	}
+	return saturatingTimestampAdd(timestamp, seconds)
 }

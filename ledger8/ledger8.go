@@ -65,6 +65,7 @@ type (
 	SigningKey                      = ledgercrypto.SigningKey
 	VerifyingKey                    = ledgercrypto.VerifyingKey
 	Signature                       = ledgercrypto.Signature
+	MerkleTreeDigest                = ledgercrypto.MerkleTreeDigest
 	ClaimRewardsTransaction         = ledger.ClaimRewardsTransaction
 	VerifiedClaimRewardsTransaction = ledger.VerifiedClaimRewardsTransaction
 	OutsideTimeToDismissError       = ledger.OutsideTimeToDismissError
