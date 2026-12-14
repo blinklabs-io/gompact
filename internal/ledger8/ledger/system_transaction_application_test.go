@@ -173,11 +173,21 @@ func TestApplySystemTransactionRejectsInvalidAtomically(t *testing.T) {
 	)
 	_, err = ApplySystemTransaction(
 		invalidState,
-		DistributeNightSystemTransaction{Kind: RewardClaim},
-		0,
+		DistributeNightSystemTransaction{
+			Kind: RewardClaim,
+			Outputs: []OutputInstructionUnshielded{{
+				Amount: coin.AmountFromUint64(1),
+			}},
+		},
+		10,
 	)
-	if !errors.Is(err, ErrInvalidLedgerParameters) {
+	if !errors.Is(err, ErrIntentTTLExpired) {
 		t.Fatalf("global TTL error = %v", err)
+	}
+	if invalidState.BlockRewardPool != coin.AmountFromUint64(1) ||
+		invalidState.RewardBalances.Len() != 0 ||
+		invalidState.ReplayProtection.Len() != 0 {
+		t.Fatalf("negative-TTL rejection mutated state: %#v", invalidState)
 	}
 
 	_, err = ApplySystemTransaction(

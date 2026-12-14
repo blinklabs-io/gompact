@@ -34,7 +34,7 @@ func TestApplyClaimRewardsTransaction(t *testing.T) {
 				&utxos,
 				&replay,
 				100,
-				60,
+				DurationFromSeconds(60),
 				coin.Amount{Low: 40},
 			)
 			if err != nil {
@@ -148,7 +148,7 @@ func TestApplyClaimRewardsTransactionRejectsClaimsAtomically(t *testing.T) {
 					},
 					coin.NightTokenType(),
 					90,
-					60,
+					DurationFromSeconds(60),
 				)
 				if err != nil {
 					t.Fatalf("seed replay: %v", err)
@@ -163,7 +163,7 @@ func TestApplyClaimRewardsTransactionRejectsClaimsAtomically(t *testing.T) {
 				&utxos,
 				&replay,
 				100,
-				60,
+				DurationFromSeconds(60),
 				coin.Amount{Low: test.minimum},
 			)
 			if !errors.Is(err, test.want) {
@@ -197,7 +197,7 @@ func TestApplyClaimRewardsTransactionRejectsInvalidState(t *testing.T) {
 		&utxos,
 		&replay,
 		0,
-		0,
+		DurationFromSeconds(0),
 		coin.Amount{},
 	); !errors.Is(err, ErrUnverifiedClaimRewardsTransaction) {
 		t.Fatalf("unverified transaction error = %v", err)
@@ -209,7 +209,7 @@ func TestApplyClaimRewardsTransactionRejectsInvalidState(t *testing.T) {
 		&utxos,
 		&replay,
 		0,
-		0,
+		DurationFromSeconds(0),
 		coin.Amount{},
 	); !errors.Is(err, ErrInvalidNightAddressBalances) {
 		t.Fatalf("nil rewards error = %v", err)
@@ -221,7 +221,7 @@ func TestApplyClaimRewardsTransactionRejectsInvalidState(t *testing.T) {
 		&utxos,
 		&replay,
 		0,
-		0,
+		DurationFromSeconds(0),
 		coin.Amount{},
 	); !errors.Is(err, ErrInvalidNightAddressBalances) {
 		t.Fatalf("aliased balances error = %v", err)

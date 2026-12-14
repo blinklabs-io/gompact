@@ -28,7 +28,10 @@ func TestApplyNightDistributionRewards(t *testing.T) {
 			Kind:    RewardClaim,
 			Outputs: []OutputInstructionUnshielded{output},
 		},
-		NightDistributionParameters{BlockTime: 100, GlobalTTL: 20},
+		NightDistributionParameters{
+			BlockTime: 100,
+			GlobalTTL: DurationFromSeconds(20),
+		},
 	)
 	if err != nil {
 		t.Fatalf("apply: %v", err)
@@ -164,7 +167,9 @@ func TestApplyNightDistributionRejectsInvalidAtomically(t *testing.T) {
 			_, err := ApplyNightDistributionSystemTransaction(
 				state,
 				testCase.transaction,
-				NightDistributionParameters{GlobalTTL: 10},
+				NightDistributionParameters{
+					GlobalTTL: DurationFromSeconds(10),
+				},
 			)
 			if !errors.Is(err, testCase.wantError) {
 				t.Fatalf("error = %v, want %v", err, testCase.wantError)

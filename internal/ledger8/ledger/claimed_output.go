@@ -13,7 +13,7 @@ func ApplyClaimedOutput(
 	instruction OutputInstructionUnshielded,
 	tokenType coin.UnshieldedTokenType,
 	blockTime Timestamp,
-	globalTTL uint64,
+	globalTTL Duration,
 ) (UTXO, error) {
 	if utxos == nil {
 		return UTXO{}, ErrInvalidUTXOState
@@ -31,12 +31,13 @@ func ApplyClaimedOutput(
 	nextUTXOs := cloneUTXOState(utxos)
 	nextReplayProtection := cloneReplayProtectionState(replayProtection)
 	intentHash := instruction.IntentHash(tokenType)
-	if err := nextReplayProtection.ApplyIntent(
+	nextReplayProtection, err := nextReplayProtection.ApplyIntent(
 		intentHash,
-		saturatingTimestampAdd(blockTime, globalTTL),
+		addDurationToTimestamp(blockTime, globalTTL),
 		blockTime,
 		globalTTL,
-	); err != nil {
+	)
+	if err != nil {
 		return UTXO{}, err
 	}
 	output := UTXO{
@@ -62,16 +63,6 @@ func cloneUTXOState(state *UTXOState) UTXOState {
 	result := NewUTXOState()
 	for utxo, metadata := range state.utxos {
 		result.utxos[utxo] = metadata
-	}
-	return result
-}
-
-func cloneReplayProtectionState(
-	state *ReplayProtectionState,
-) ReplayProtectionState {
-	result := NewReplayProtectionState()
-	for intentHash, expiration := range state.expiresAt {
-		result.expiresAt[intentHash] = expiration
 	}
 	return result
 }

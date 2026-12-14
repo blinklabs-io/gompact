@@ -4,6 +4,7 @@
 package ledger
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 )
@@ -23,8 +24,7 @@ var (
 	)
 )
 
-// ReplayProtectionState retains intent hashes through their declared TTL. It
-// is not safe for concurrent use.
+// ReplayProtectionState retains intent hashes through their declared TTL.
 type ReplayProtectionState struct {
 	initialized bool
 	expiresAt   map[IntentHash]Timestamp
@@ -58,59 +58,64 @@ func (state *ReplayProtectionState) Expiration(
 	return ttl, ok
 }
 
-// ApplyIntent validates and records an intent hash through ttl. globalTTL is
-// the maximum number of seconds an intent may extend beyond blockTime.
+// ApplyIntent validates and returns a state recording an intent hash through
+// ttl. globalTTL is the maximum duration an intent may extend beyond blockTime.
 func (state *ReplayProtectionState) ApplyIntent(
 	hash IntentHash,
 	ttl Timestamp,
 	blockTime Timestamp,
-	globalTTL uint64,
-) error {
+	globalTTL Duration,
+) (ReplayProtectionState, error) {
 	if state == nil {
-		return ErrInvalidReplayProtectionState
+		return ReplayProtectionState{}, ErrInvalidReplayProtectionState
 	}
 	if err := state.validate(); err != nil {
-		return err
+		return ReplayProtectionState{}, err
 	}
 	if _, exists := state.expiresAt[hash]; exists {
-		return ErrIntentAlreadyExists
+		return ReplayProtectionState{}, ErrIntentAlreadyExists
 	}
 	if ttl < blockTime {
-		return fmt.Errorf(
+		return ReplayProtectionState{}, fmt.Errorf(
 			"%w: TTL %d, block time %d",
 			ErrIntentTTLExpired,
 			ttl,
 			blockTime,
 		)
 	}
-	maxTTL := saturatingTimestampAdd(blockTime, globalTTL)
+	maxTTL := addDurationToTimestamp(blockTime, globalTTL)
 	if ttl > maxTTL {
-		return fmt.Errorf(
+		return ReplayProtectionState{}, fmt.Errorf(
 			"%w: TTL %d, maximum %d",
 			ErrIntentTTLTooFarInFuture,
 			ttl,
 			maxTTL,
 		)
 	}
-	state.expiresAt[hash] = ttl
-	return nil
+	next := cloneReplayProtectionState(state)
+	next.expiresAt[hash] = ttl
+	return next, nil
 }
 
-// PostBlockUpdate removes entries whose TTL is earlier than blockTime. Entries
-// expiring exactly at blockTime remain protected through that block.
-func (state *ReplayProtectionState) PostBlockUpdate(blockTime Timestamp) error {
+// PostBlockUpdate returns a state without entries whose TTL is earlier than
+// blockTime. Entries expiring exactly at blockTime remain protected through
+// that block.
+func (state *ReplayProtectionState) PostBlockUpdate(
+	blockTime Timestamp,
+) (ReplayProtectionState, error) {
 	if state == nil {
-		return ErrInvalidReplayProtectionState
+		return ReplayProtectionState{}, ErrInvalidReplayProtectionState
 	}
 	if err := state.validate(); err != nil {
-		return err
+		return ReplayProtectionState{}, err
 	}
-	for hash, ttl := range state.expiresAt {
+	next := cloneReplayProtectionState(state)
+	for hash, ttl := range next.expiresAt {
 		if ttl < blockTime {
-			delete(state.expiresAt, hash)
+			delete(next.expiresAt, hash)
 		}
 	}
-	return nil
+	return next, nil
 }
 
 func (state *ReplayProtectionState) validate() error {
@@ -120,10 +125,36 @@ func (state *ReplayProtectionState) validate() error {
 	return nil
 }
 
+func cloneReplayProtectionState(
+	state *ReplayProtectionState,
+) ReplayProtectionState {
+	result := NewReplayProtectionState()
+	for intentHash, expiration := range state.expiresAt {
+		result.expiresAt[intentHash] = expiration
+	}
+	return result
+}
+
 func saturatingTimestampAdd(value Timestamp, seconds uint64) Timestamp {
 	const maxUint64 = ^uint64(0)
 	if seconds > maxUint64-uint64(value) {
 		return Timestamp(maxUint64)
 	}
 	return value + Timestamp(seconds)
+}
+
+func addDurationToTimestamp(value Timestamp, duration Duration) Timestamp {
+	low := binary.LittleEndian.Uint64(duration[:8])
+	high := binary.LittleEndian.Uint64(duration[8:])
+	if duration[15]&0x80 == 0 {
+		return saturatingTimestampAdd(value, low)
+	}
+	seconds := ^low + 1
+	if high != ^uint64(0) || low == 0 {
+		seconds = ^uint64(0)
+	}
+	if seconds > uint64(value) {
+		return 0
+	}
+	return value - Timestamp(seconds)
 }

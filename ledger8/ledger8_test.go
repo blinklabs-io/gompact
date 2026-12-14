@@ -106,6 +106,31 @@ func TestDownstreamDustStateAPI(t *testing.T) {
 	}
 }
 
+func TestDownstreamReplayProtectionAPI(t *testing.T) {
+	state := ledger8.NewReplayProtectionState()
+	var hash ledger8.IntentHash
+	hash[0] = 1
+	updated, err := state.ApplyIntent(
+		hash,
+		105,
+		100,
+		ledger8.DurationFromSeconds(5),
+	)
+	if err != nil {
+		t.Fatalf("apply replay-protection intent: %v", err)
+	}
+	if state.Len() != 0 || updated.Len() != 1 {
+		t.Fatalf("state lengths = %d, %d, want 0, 1", state.Len(), updated.Len())
+	}
+	updated, err = updated.PostBlockUpdate(106)
+	if err != nil {
+		t.Fatalf("post-block replay-protection update: %v", err)
+	}
+	if updated.Len() != 0 {
+		t.Fatalf("post-block state length = %d, want 0", updated.Len())
+	}
+}
+
 func TestDownstreamClaimRewardsAPI(t *testing.T) {
 	keyBytes := make([]byte, 32)
 	keyBytes[len(keyBytes)-1] = 1

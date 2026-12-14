@@ -41,7 +41,7 @@ type NightDistributionState struct {
 // fees for a NIGHT distribution.
 type NightDistributionParameters struct {
 	BlockTime            Timestamp
-	GlobalTTL            uint64
+	GlobalTTL            Duration
 	BridgeFeeBasisPoints uint32
 	BridgeMinimum        coin.Amount
 }
@@ -134,14 +134,16 @@ func applyNightDistributionOutput(
 	parameters NightDistributionParameters,
 ) error {
 	hash := output.IntentHash(coin.NightTokenType())
-	if err := state.ReplayProtection.ApplyIntent(
+	nextReplayProtection, err := state.ReplayProtection.ApplyIntent(
 		hash,
-		saturatingTimestampAdd(parameters.BlockTime, parameters.GlobalTTL),
+		addDurationToTimestamp(parameters.BlockTime, parameters.GlobalTTL),
 		parameters.BlockTime,
 		parameters.GlobalTTL,
-	); err != nil {
+	)
+	if err != nil {
 		return err
 	}
+	state.ReplayProtection = nextReplayProtection
 	switch kind {
 	case RewardClaim:
 		return state.RewardBalances.Credit(output.TargetAddress, output.Amount)

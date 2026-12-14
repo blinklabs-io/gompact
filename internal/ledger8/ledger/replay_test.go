@@ -12,10 +12,23 @@ func TestReplayProtectionAppliesIntentAtTTLEdges(t *testing.T) {
 	state := NewReplayProtectionState()
 	currentHash := filledIntentHash(1)
 	futureHash := filledIntentHash(2)
-	if err := state.ApplyIntent(currentHash, 100, 100, 60); err != nil {
+	var err error
+	state, err = state.ApplyIntent(
+		currentHash,
+		100,
+		100,
+		DurationFromSeconds(60),
+	)
+	if err != nil {
 		t.Fatalf("ApplyIntent(current TTL): %v", err)
 	}
-	if err := state.ApplyIntent(futureHash, 160, 100, 60); err != nil {
+	state, err = state.ApplyIntent(
+		futureHash,
+		160,
+		100,
+		DurationFromSeconds(60),
+	)
+	if err != nil {
 		t.Fatalf("ApplyIntent(maximum TTL): %v", err)
 	}
 	if state.Len() != 2 {
@@ -27,7 +40,12 @@ func TestReplayProtectionAppliesIntentAtTTLEdges(t *testing.T) {
 	if ttl, ok := state.Expiration(futureHash); !ok || ttl != 160 {
 		t.Fatalf("future expiration = %d, %v", ttl, ok)
 	}
-	if err := state.ApplyIntent(currentHash, 100, 100, 60); !errors.Is(
+	if _, err := state.ApplyIntent(
+		currentHash,
+		100,
+		100,
+		DurationFromSeconds(60),
+	); !errors.Is(
 		err,
 		ErrIntentAlreadyExists,
 	) {
@@ -37,13 +55,23 @@ func TestReplayProtectionAppliesIntentAtTTLEdges(t *testing.T) {
 
 func TestReplayProtectionRejectsInvalidTTL(t *testing.T) {
 	state := NewReplayProtectionState()
-	if err := state.ApplyIntent(filledIntentHash(1), 99, 100, 60); !errors.Is(
+	if _, err := state.ApplyIntent(
+		filledIntentHash(1),
+		99,
+		100,
+		DurationFromSeconds(60),
+	); !errors.Is(
 		err,
 		ErrIntentTTLExpired,
 	) {
 		t.Fatalf("expired intent error = %v", err)
 	}
-	if err := state.ApplyIntent(filledIntentHash(2), 161, 100, 60); !errors.Is(
+	if _, err := state.ApplyIntent(
+		filledIntentHash(2),
+		161,
+		100,
+		DurationFromSeconds(60),
+	); !errors.Is(
 		err,
 		ErrIntentTTLTooFarInFuture,
 	) {
@@ -57,12 +85,14 @@ func TestReplayProtectionRejectsInvalidTTL(t *testing.T) {
 func TestReplayProtectionSaturatesMaximumTTL(t *testing.T) {
 	const maxTimestamp = Timestamp(^uint64(0))
 	state := NewReplayProtectionState()
-	if err := state.ApplyIntent(
+	var err error
+	state, err = state.ApplyIntent(
 		filledIntentHash(1),
 		maxTimestamp,
 		maxTimestamp-5,
-		10,
-	); err != nil {
+		DurationFromSeconds(10),
+	)
+	if err != nil {
 		t.Fatalf("ApplyIntent(): %v", err)
 	}
 	if ttl, ok := state.Expiration(filledIntentHash(1)); !ok ||
@@ -81,43 +111,103 @@ func TestReplayProtectionPostBlockBoundary(t *testing.T) {
 		boundaryHash: 101,
 		futureHash:   102,
 	} {
-		if err := state.ApplyIntent(hash, ttl, 100, 10); err != nil {
+		var err error
+		state, err = state.ApplyIntent(
+			hash,
+			ttl,
+			100,
+			DurationFromSeconds(10),
+		)
+		if err != nil {
 			t.Fatalf("ApplyIntent(%x): %v", hash, err)
 		}
 	}
-	if err := state.PostBlockUpdate(101); err != nil {
+	updated, err := state.PostBlockUpdate(101)
+	if err != nil {
 		t.Fatalf("PostBlockUpdate(): %v", err)
 	}
-	if _, ok := state.Expiration(expiredHash); ok {
+	if _, ok := updated.Expiration(expiredHash); ok {
 		t.Fatal("entry before the cutoff was retained")
 	}
-	if _, ok := state.Expiration(boundaryHash); !ok {
+	if _, ok := updated.Expiration(boundaryHash); !ok {
 		t.Fatal("entry at the cutoff was removed")
 	}
-	if _, ok := state.Expiration(futureHash); !ok {
+	if _, ok := updated.Expiration(futureHash); !ok {
 		t.Fatal("entry after the cutoff was removed")
 	}
-	if state.Len() != 2 {
-		t.Fatalf("Len() = %d, want 2", state.Len())
+	if updated.Len() != 2 {
+		t.Fatalf("updated Len() = %d, want 2", updated.Len())
+	}
+	if state.Len() != 3 {
+		t.Fatalf("PostBlockUpdate() mutated receiver length to %d", state.Len())
+	}
+}
+
+func TestReplayProtectionDurationSemantics(t *testing.T) {
+	widePositive := Duration{}
+	widePositive[0] = 3
+	widePositive[8] = 1
+	state := NewReplayProtectionState()
+	updated, err := state.ApplyIntent(
+		filledIntentHash(1),
+		103,
+		100,
+		widePositive,
+	)
+	if err != nil {
+		t.Fatalf("ApplyIntent(wide positive): %v", err)
+	}
+	if state.Len() != 0 || updated.Len() != 1 {
+		t.Fatalf(
+			"state lengths = %d, %d, want 0, 1",
+			state.Len(),
+			updated.Len(),
+		)
+	}
+	if _, err := state.ApplyIntent(
+		filledIntentHash(2),
+		104,
+		100,
+		widePositive,
+	); !errors.Is(err, ErrIntentTTLTooFarInFuture) {
+		t.Fatalf("wide positive overflow error = %v", err)
+	}
+	if _, err := state.ApplyIntent(
+		filledIntentHash(3),
+		100,
+		100,
+		DurationFromSeconds(-1),
+	); !errors.Is(err, ErrIntentTTLTooFarInFuture) {
+		t.Fatalf("negative duration error = %v", err)
 	}
 }
 
 func TestReplayProtectionRejectsInvalidState(t *testing.T) {
 	var zero ReplayProtectionState
-	if err := zero.ApplyIntent(IntentHash{}, 0, 0, 0); !errors.Is(
+	if _, err := zero.ApplyIntent(
+		IntentHash{},
+		0,
+		0,
+		DurationFromSeconds(0),
+	); !errors.Is(
 		err,
 		ErrInvalidReplayProtectionState,
 	) {
 		t.Fatalf("zero state ApplyIntent() error = %v", err)
 	}
-	if err := zero.PostBlockUpdate(0); !errors.Is(
+	if _, err := zero.PostBlockUpdate(0); !errors.Is(
 		err,
 		ErrInvalidReplayProtectionState,
 	) {
 		t.Fatalf("zero state PostBlockUpdate() error = %v", err)
 	}
 	var state *ReplayProtectionState
-	if err := state.ApplyIntent(IntentHash{}, 0, 0, 0); !errors.Is(
+	if _, err := state.ApplyIntent(
+		IntentHash{},
+		0,
+		0,
+		DurationFromSeconds(0),
+	); !errors.Is(
 		err,
 		ErrInvalidReplayProtectionState,
 	) {

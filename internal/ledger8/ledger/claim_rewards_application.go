@@ -33,10 +33,6 @@ func ApplyClaimRewardsToSystemState(
 	if err := validateSystemTransactionState(state); err != nil {
 		return UTXO{}, err
 	}
-	globalTTL, err := nonNegativeDurationSeconds(state.Parameters.GlobalTTL)
-	if err != nil {
-		return UTXO{}, err
-	}
 	return ApplyClaimRewardsTransaction(
 		verified,
 		&state.RewardBalances,
@@ -44,7 +40,7 @@ func ApplyClaimRewardsToSystemState(
 		utxos,
 		&state.ReplayProtection,
 		blockTime,
-		globalTTL,
+		state.Parameters.GlobalTTL,
 		state.Parameters.MinimumClaimableRewards(),
 	)
 }
@@ -58,7 +54,7 @@ func ApplyClaimRewardsTransaction(
 	utxos *UTXOState,
 	replayProtection *ReplayProtectionState,
 	blockTime Timestamp,
-	globalTTL uint64,
+	globalTTL Duration,
 	minimumReward coin.Amount,
 ) (UTXO, error) {
 	if !verified.verified {

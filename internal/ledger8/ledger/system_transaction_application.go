@@ -4,7 +4,6 @@
 package ledger
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -140,10 +139,6 @@ func applyAggregateNightDistribution(
 	transaction DistributeNightSystemTransaction,
 	blockTime Timestamp,
 ) (SystemTransactionState, error) {
-	globalTTL, err := nonNegativeDurationSeconds(state.Parameters.GlobalTTL)
-	if err != nil {
-		return SystemTransactionState{}, err
-	}
 	distribution, err := ApplyNightDistributionSystemTransaction(
 		NightDistributionState{
 			BlockRewardPool:  state.BlockRewardPool,
@@ -156,7 +151,7 @@ func applyAggregateNightDistribution(
 		transaction,
 		NightDistributionParameters{
 			BlockTime:            blockTime,
-			GlobalTTL:            globalTTL,
+			GlobalTTL:            state.Parameters.GlobalTTL,
 			BridgeFeeBasisPoints: state.Parameters.CardanoToMidnightBridgeFeeBasisPoints,
 			BridgeMinimum: state.Parameters.
 				CardanoToMidnightBridgeMinimumAmount,
@@ -193,18 +188,6 @@ func applyAggregateScalarPool(
 	state.BlockRewardPool = pools.BlockRewardPool
 	state.Treasury = pools.Treasury
 	return state, nil
-}
-
-func nonNegativeDurationSeconds(duration Duration) (uint64, error) {
-	for _, value := range duration[8:] {
-		if value != 0 {
-			return 0, fmt.Errorf(
-				"%w: global TTL is negative or exceeds uint64",
-				ErrInvalidLedgerParameters,
-			)
-		}
-	}
-	return binary.LittleEndian.Uint64(duration[:8]), nil
 }
 
 func validateSystemTransactionState(state *SystemTransactionState) error {

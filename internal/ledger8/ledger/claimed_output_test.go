@@ -25,7 +25,7 @@ func TestApplyClaimedOutput(t *testing.T) {
 		instruction,
 		tokenType,
 		100,
-		60,
+		DurationFromSeconds(60),
 	)
 	if err != nil {
 		t.Fatalf("ApplyClaimedOutput(): %v", err)
@@ -65,7 +65,7 @@ func TestApplyClaimedOutputRejectsReplayAtomically(t *testing.T) {
 		instruction,
 		tokenType,
 		100,
-		60,
+		DurationFromSeconds(60),
 	)
 	if err != nil {
 		t.Fatalf("first ApplyClaimedOutput(): %v", err)
@@ -76,7 +76,7 @@ func TestApplyClaimedOutputRejectsReplayAtomically(t *testing.T) {
 		instruction,
 		tokenType,
 		101,
-		60,
+		DurationFromSeconds(60),
 	); !errors.Is(err, ErrIntentAlreadyExists) {
 		t.Fatalf("second ApplyClaimedOutput() error = %v", err)
 	}
@@ -106,7 +106,7 @@ func TestApplyClaimedOutputRejectsInvalidStateAtomically(t *testing.T) {
 		instruction,
 		coin.NightTokenType(),
 		100,
-		60,
+		DurationFromSeconds(60),
 	); !errors.Is(err, ErrInvalidUTXOState) {
 		t.Fatalf("nil UTXO state error = %v", err)
 	}
@@ -118,7 +118,7 @@ func TestApplyClaimedOutputRejectsInvalidStateAtomically(t *testing.T) {
 		instruction,
 		coin.NightTokenType(),
 		100,
-		60,
+		DurationFromSeconds(60),
 	); !errors.Is(err, ErrInvalidReplayProtectionState) {
 		t.Fatalf("nil replay state error = %v", err)
 	}
@@ -129,7 +129,7 @@ func TestApplyClaimedOutputRejectsInvalidStateAtomically(t *testing.T) {
 		instruction,
 		coin.NightTokenType(),
 		100,
-		60,
+		DurationFromSeconds(60),
 	); !errors.Is(err, ErrInvalidReplayProtectionState) {
 		t.Fatalf("invalid replay state error = %v", err)
 	}
@@ -145,7 +145,7 @@ func TestApplyClaimedOutputRejectsInvalidStateAtomically(t *testing.T) {
 		instruction,
 		coin.NightTokenType(),
 		100,
-		60,
+		DurationFromSeconds(60),
 	); !errors.Is(err, ErrInvalidUTXOState) {
 		t.Fatalf("invalid UTXO state error = %v", err)
 	}
@@ -168,7 +168,7 @@ func TestApplyClaimedOutputSaturatesExpiration(t *testing.T) {
 		instruction,
 		coin.NightTokenType(),
 		maxTimestamp-5,
-		10,
+		DurationFromSeconds(10),
 	)
 	if err != nil {
 		t.Fatalf("ApplyClaimedOutput(): %v", err)
