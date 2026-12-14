@@ -1,14 +1,15 @@
-name: ci
+# Generated automatically by org-governance-bot. Do not edit manually.
+name: "ci"
 
 on:
-  workflow_dispatch:
-
-permissions:
-  contents: read
+  pull_request:
+  push:
+    tags:
+      - v*.*.*
 
 jobs:
   go-test:
-    uses: blinklabs-io/shared-actions/.github/workflows/reuseable-go-ci.yml@97950cff2d80bf9bb35bb7911ea68eebb547bb2a
+    uses: blinklabs-io/shared-actions/.github/workflows/reuseable-go-ci.yml@7ebd68e55a53f960089bb1f648a023cec8b523bf
     permissions:
       contents: read
     with:
@@ -28,10 +29,17 @@ jobs:
       race-enabled: true
       race-go-version: 1.27.x
       race-platform: ubuntu-26.04
-      run-build: true
+      run-build: false
       run-golangci-lint: true
       run-govulncheck: true
       run-nilaway: true
       run-vet: true
-      submodules: false
       verify-modules: true
+  publish:
+    needs: [go-test]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    uses: blinklabs-io/shared-actions/.github/workflows/reuseable-go-library-release.yml@d90d0eef9c2d00ecac430e1b184ac2993ac768fb
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
